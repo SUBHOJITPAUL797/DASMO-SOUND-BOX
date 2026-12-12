@@ -64,6 +64,11 @@ data class AppLockSetupRequest(
     val enableLockOnConfirm: Boolean = false
 )
 
+private sealed interface InstalledAppsUiState {
+    data object Loading : InstalledAppsUiState
+    data class Loaded(val apps: List<InstalledAppItem>) : InstalledAppsUiState
+}
+
 private sealed interface SecretSetupPhase {
     val message: String
     val patternState: PatternState
@@ -137,13 +142,12 @@ fun AppLockSettingsScreen(
 
     var activeSetupRequest by remember { mutableStateOf<AppLockSetupRequest?>(null) }
     var searchQuery by remember { mutableStateOf("") }
-    var installedApps by remember { mutableStateOf<List<InstalledAppItem>>(emptyList()) }
-    var isLoadingApps by remember { mutableStateOf(true) }
+    var appsUiState by remember { mutableStateOf<InstalledAppsUiState>(InstalledAppsUiState.Loading) }
 
     // Load installed apps in background
     LaunchedEffect(Unit) {
-        withContext(Dispatchers.IO) {
-            val list = try {
+        val loadedList = withContext(Dispatchers.IO) {
+            try {
                 val pm = context.packageManager
                 val packages = pm.getInstalledApplications(PackageManager.GET_META_DATA)
                 packages.mapNotNull { appInfo ->
@@ -161,12 +165,8 @@ fun AppLockSettingsScreen(
             } catch (_: Exception) {
                 emptyList()
             }
-
-            withContext(Dispatchers.Main) {
-                installedApps = list
-                isLoadingApps = false
-            }
         }
+        appsUiState = InstalledAppsUiState.Loaded(loadedList)
     }
 
     Scaffold(
@@ -702,9 +702,32 @@ fun AppLockSettingsScreen(
                 }
             }
 
-            // List of apps
-            val filteredApps = installedApps.filter {
-                searchQuery.isBlank() || it.appName.contains(searchQuery, ignoreCase = true) || it.packageName.contains(searchQuery, ignoreCase = true)
+            // List of apps driven by InstalledAppsUiState
+            val currentAppsState = appsUiState
+            if (currentAppsState is InstalledAppsUiState.Loading) {
+                item {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(vertical = 20.dp),
+                        horizontalArrangement = Arrangement.Center,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        CircularProgressIndicator(modifier = Modifier.size(20.dp), strokeWidth = 2.dp)
+                        Spacer(Modifier.width(10.dp))
+                        Text(
+                            "Loading installed apps...",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                }
+            }
+            val filteredApps = when (currentAppsState) {
+                InstalledAppsUiState.Loading -> emptyList()
+                is InstalledAppsUiState.Loaded -> currentAppsState.apps.filter {
+                    searchQuery.isBlank() || it.appName.contains(searchQuery, ignoreCase = true) || it.packageName.contains(searchQuery, ignoreCase = true)
+                }
             }
 
             items(filteredApps, key = { it.packageName }) { app ->

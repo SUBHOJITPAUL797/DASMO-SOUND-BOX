@@ -45,35 +45,29 @@ fun CustomMessageScreen(
     onBack: () -> Unit
 ) {
     val settings by viewModel.uiState.collectAsStateWithLifecycle()
+    val isSettingsLoaded by viewModel.isSettingsLoaded.collectAsStateWithLifecycle()
 
-    var prefixText by remember { mutableStateOf("") }
-    var suffixText by remember { mutableStateOf("") }
-    var isPrefixLoaded by remember { mutableStateOf(false) }
-    var isSuffixLoaded by remember { mutableStateOf(false) }
+    var prefixText by remember { mutableStateOf(settings.customPrefix) }
+    var suffixText by remember { mutableStateOf(settings.customSuffix) }
+    var isHydrated by remember { mutableStateOf(false) }
 
-    LaunchedEffect(settings.customPrefix) {
-        if (!isPrefixLoaded) {
+    LaunchedEffect(isSettingsLoaded, settings.customPrefix, settings.customSuffix) {
+        if (isSettingsLoaded && !isHydrated) {
             prefixText = settings.customPrefix
-            isPrefixLoaded = true
-        }
-    }
-
-    LaunchedEffect(settings.customSuffix) {
-        if (!isSuffixLoaded) {
             suffixText = settings.customSuffix
-            isSuffixLoaded = true
+            isHydrated = true
         }
     }
 
-    LaunchedEffect(prefixText) {
-        if (isPrefixLoaded && prefixText != settings.customPrefix) {
+    LaunchedEffect(prefixText, isHydrated) {
+        if (isHydrated && prefixText != settings.customPrefix) {
             delay(400L)
             viewModel.updatePrefix(settings.customPrefixEnabled, prefixText)
         }
     }
 
-    LaunchedEffect(suffixText) {
-        if (isSuffixLoaded && suffixText != settings.customSuffix) {
+    LaunchedEffect(suffixText, isHydrated) {
+        if (isHydrated && suffixText != settings.customSuffix) {
             delay(400L)
             viewModel.updateSuffix(settings.customSuffixEnabled, suffixText)
         }

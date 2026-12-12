@@ -10,10 +10,13 @@ class WatchdogReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
         if (intent.action == "com.soundboxpro.WATCHDOG_CHECK") {
             try {
-                PaymentNotificationListener.rebindIfDisconnected(context)
-                if (!SoundBoxForegroundService.isRunning) {
-                    AppModule.getOrInit(context)
-                    SoundBoxForegroundService.start(context)
+                AppModule.getOrInit(context)
+                val settings = AppModule.settingsRepository?.getLatestSettings()
+                if (settings == null || settings.isEnabled || settings.appLockEnabled) {
+                    PaymentNotificationListener.rebindIfDisconnected(context)
+                    if (!SoundBoxForegroundService.isRunning) {
+                        SoundBoxForegroundService.start(context)
+                    }
                 }
             } catch (e: Throwable) {
                 Log.w("WatchdogReceiver", "Watchdog check failed: ${e.message}")

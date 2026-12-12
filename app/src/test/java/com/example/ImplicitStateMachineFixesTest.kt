@@ -6,10 +6,13 @@ import androidx.test.core.app.ApplicationProvider
 import com.example.data.database.entity.TransactionEntity
 import com.example.domain.model.AnnouncementStatus
 import com.example.domain.model.AppSettings
+import com.example.harness.MockPaymentInjectionHarness
 import com.example.presentation.screens.applock.AppLockMethod
 import com.example.presentation.screens.applock.AppLockSetupRequest
+import com.example.presentation.screens.custommessage.CustomMessageViewModel
 import com.example.presentation.screens.onboarding.OnboardingStep
 import com.example.service.PaymentNotificationListener
+import com.example.ui.components.PdfExportUiState
 import com.example.util.AppLockManager
 import com.example.util.ChimeEngineState
 import com.example.util.ChimePlayer
@@ -19,7 +22,10 @@ import com.example.util.PdfStatementExporter
 import com.example.util.TorchState
 import com.example.util.TtsEngine
 import com.example.util.TtsInitState
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
+import java.io.File
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -293,5 +299,44 @@ class ImplicitStateMachineFixesTest {
         val req = AppLockSetupRequest(method = AppLockMethod.PIN, enableLockOnConfirm = true)
         assertEquals(AppLockMethod.PIN, req.method)
         assertTrue(req.enableLockOnConfirm)
+    }
+
+    @Test
+    fun `PdfExportUiState models Idle Exporting and Preview states exclusively`() {
+        val idle: PdfExportUiState = PdfExportUiState.Idle
+        val exporting: PdfExportUiState = PdfExportUiState.Exporting
+        val previewFile = File(context.cacheDir, "sample.pdf")
+        val preview: PdfExportUiState = PdfExportUiState.Preview(previewFile)
+
+        assertTrue(idle is PdfExportUiState.Idle)
+        assertTrue(exporting is PdfExportUiState.Exporting)
+        assertTrue(preview is PdfExportUiState.Preview)
+        assertEquals(previewFile, (preview as PdfExportUiState.Preview).file)
+    }
+
+    @Test
+    fun `CustomMessageViewModel seeds latest settings and emits isSettingsLoaded`() = runBlocking {
+        val harness = MockPaymentInjectionHarness()
+        harness.settingsRepository.updateSettings {
+            it.copy(
+                customPrefixEnabled = true,
+                customPrefix = "Namaste ji",
+                customSuffixEnabled = true,
+                customSuffix = "Dhanyavaad!"
+            )
+        }
+
+        val vm = CustomMessageViewModel(settingsRepoParam = harness.settingsRepository)
+        assertEquals("Namaste ji", vm.uiState.value.customPrefix)
+        assertEquals("Dhanyavaad!", vm.uiState.value.customSuffix)
+
+        val job = launch { vm.uiState.collect {} }
+        delay(50)
+        assertTrue("Expected isSettingsLoaded=true once settings flow emits", vm.isSettingsLoaded.value)
+
+        vm.updatePrefix(true, "Welcome Boss")
+        delay(50)
+        assertEquals("Welcome Boss", harness.settingsRepository.getLatestSettings().customPrefix)
+        job.cancel()
     }
 }

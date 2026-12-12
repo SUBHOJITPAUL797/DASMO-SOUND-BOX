@@ -65,6 +65,7 @@ import com.example.presentation.screens.history.HistoryViewModel
 import android.widget.Toast
 import com.example.ui.components.AnimatedRupeeText
 import com.example.ui.components.Floating3DObjectBox
+import com.example.ui.components.PdfExportUiState
 import com.example.ui.components.PdfStatementPreviewDialog
 import com.example.ui.components.StatusPillBadge
 import com.example.ui.components.ThreeDActionButton
@@ -77,7 +78,6 @@ import com.example.ui.theme.JetBrainsMono
 import com.example.ui.theme.LocalIsDarkTheme
 import com.example.util.PdfStatementExporter
 import kotlinx.coroutines.launch
-import java.io.File
 import java.text.SimpleDateFormat
 import java.util.Calendar
 import java.util.Date
@@ -106,8 +106,7 @@ fun AnalyticsScreen(
     val scope = rememberCoroutineScope()
     val transactions by viewModel.transactions.collectAsStateWithLifecycle()
     val appSettings by viewModel.appSettings.collectAsStateWithLifecycle()
-    var isExportingPdf by remember { mutableStateOf(false) }
-    var previewPdfFile by remember { mutableStateOf<File?>(null) }
+    var pdfExportState by remember { mutableStateOf<PdfExportUiState>(PdfExportUiState.Idle) }
 
     val announcedTxs = remember(transactions) {
         transactions.filter { it.status == AnnouncementStatus.ANNOUNCED.name }
@@ -214,26 +213,23 @@ fun AnalyticsScreen(
 
                     ThreeDActionButton(
                         onClick = {
-                            if (!isExportingPdf) {
-                                isExportingPdf = true
+                            if (pdfExportState !is PdfExportUiState.Exporting) {
+                                pdfExportState = PdfExportUiState.Exporting
                                 scope.launch {
-                                    try {
-                                        PdfStatementExporter.generatePdfFileAsync(
-                                            context = context,
-                                            transactions = transactions,
-                                            shopName = appSettings.shopName,
-                                            shopUpiId = appSettings.shopUpiId
-                                        ).onSuccess { file ->
-                                            previewPdfFile = file
-                                        }.onFailure {
-                                            Toast.makeText(
-                                                context,
-                                                "Failed to generate PDF statement",
-                                                Toast.LENGTH_SHORT
-                                            ).show()
-                                        }
-                                    } finally {
-                                        isExportingPdf = false
+                                    PdfStatementExporter.generatePdfFileAsync(
+                                        context = context,
+                                        transactions = transactions,
+                                        shopName = appSettings.shopName,
+                                        shopUpiId = appSettings.shopUpiId
+                                    ).onSuccess { file ->
+                                        pdfExportState = PdfExportUiState.Preview(file)
+                                    }.onFailure {
+                                        pdfExportState = PdfExportUiState.Idle
+                                        Toast.makeText(
+                                            context,
+                                            "Failed to generate PDF statement",
+                                            Toast.LENGTH_SHORT
+                                        ).show()
                                     }
                                 }
                             }
@@ -245,7 +241,7 @@ fun AnalyticsScreen(
                         cornerRadius = 14.dp,
                         contentPadding = PaddingValues(horizontal = 14.dp)
                     ) {
-                        if (isExportingPdf) {
+                        if (pdfExportState is PdfExportUiState.Exporting) {
                             CircularProgressIndicator(
                                 color = Color.White,
                                 strokeWidth = 2.dp,
@@ -613,11 +609,12 @@ fun AnalyticsScreen(
         }
     }
 
-    previewPdfFile?.let { file ->
+    val previewState = pdfExportState as? PdfExportUiState.Preview
+    if (previewState != null) {
         PdfStatementPreviewDialog(
-            pdfFile = file,
+            pdfFile = previewState.file,
             shopName = appSettings.shopName,
-            onDismiss = { previewPdfFile = null }
+            onDismiss = { pdfExportState = PdfExportUiState.Idle }
         )
     }
 }

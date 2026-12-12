@@ -79,6 +79,12 @@ import java.io.File
  * can inspect every wide A4 Landscape page, zoom in on columns, save to Downloads,
  * open in an external PDF viewer, or share directly.
  */
+sealed interface PdfExportUiState {
+    data object Idle : PdfExportUiState
+    data object Exporting : PdfExportUiState
+    data class Preview(val file: File) : PdfExportUiState
+}
+
 private sealed interface PdfRenderState {
     data object Loading : PdfRenderState
     data class Ready(val pages: List<Bitmap>) : PdfRenderState

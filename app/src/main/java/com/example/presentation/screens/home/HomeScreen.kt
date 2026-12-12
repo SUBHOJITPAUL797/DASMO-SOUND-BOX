@@ -1,11 +1,15 @@
 package com.example.presentation.screens.home
 
+import android.Manifest
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
+import android.os.Build
 import android.provider.Settings
 import android.widget.Toast
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.LinearEasing
@@ -105,6 +109,7 @@ import com.example.R
 import com.example.data.database.entity.TransactionEntity
 import com.example.di.AppModule
 import com.example.domain.model.AnnouncementStatus
+import com.example.service.SoundBoxForegroundService
 import com.example.ui.components.AnimatedRupeeText
 import com.example.ui.components.Floating3DObjectBox
 import com.example.ui.components.LivePulseBeacon
@@ -193,10 +198,36 @@ fun HomeScreen(
 
     var hasNotificationPermission by remember { mutableStateOf(PermissionHelper.isNotificationListenerEnabled(context)) }
     var isBatteryOptimized by remember { mutableStateOf(!PermissionHelper.isIgnoringBatteryOptimizations(context)) }
+    var hasPostNotifPermission by remember { mutableStateOf(PermissionHelper.hasPostNotificationsPermission(context)) }
+    var hasSmsPermission by remember { mutableStateOf(PermissionHelper.hasSmsPermission(context)) }
+    var askedPostNotifOnce by remember { mutableStateOf(false) }
+    var askedSmsOnce by remember { mutableStateOf(false) }
     var isBtConnected by remember { mutableStateOf(BluetoothHelper.isBluetoothAudioConnected(context)) }
     var showQrDialog by remember { mutableStateOf(false) }
     var isReplayingVoice by remember { mutableStateOf(false) }
     var availableUpdate by remember { mutableStateOf<AppUpdateInfo?>(null) }
+
+    val postNotifPermissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        hasPostNotifPermission = granted
+        if (granted) {
+            SoundBoxForegroundService.start(context)
+        } else if (askedPostNotifOnce) {
+            PermissionHelper.openAppDetailsSettings(context)
+        }
+        askedPostNotifOnce = true
+    }
+
+    val smsPermissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        hasSmsPermission = granted
+        if (!granted && askedSmsOnce) {
+            PermissionHelper.openAppDetailsSettings(context)
+        }
+        askedSmsOnce = true
+    }
 
     // Live refresh permission, battery & BT audio state whenever returning to HomeScreen
     DisposableEffect(lifecycleOwner) {
@@ -204,6 +235,8 @@ fun HomeScreen(
             if (event == Lifecycle.Event.ON_RESUME) {
                 hasNotificationPermission = PermissionHelper.isNotificationListenerEnabled(context)
                 isBatteryOptimized = !PermissionHelper.isIgnoringBatteryOptimizations(context)
+                hasPostNotifPermission = PermissionHelper.hasPostNotificationsPermission(context)
+                hasSmsPermission = PermissionHelper.hasSmsPermission(context)
                 isBtConnected = BluetoothHelper.isBluetoothAudioConnected(context)
             }
         }
@@ -385,6 +418,86 @@ fun HomeScreen(
                                 shape = RoundedCornerShape(12.dp)
                             ) {
                                 Text("Fix Now", fontWeight = FontWeight.Bold, color = Color.White)
+                            }
+                        }
+                    }
+                }
+            }
+
+            if (!hasPostNotifPermission && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                item {
+                    ThreeDTactileCard(
+                        containerColor = MaterialTheme.colorScheme.secondaryContainer,
+                        depthColor = BrandIndigo.copy(alpha = 0.25f),
+                        borderColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.35f)
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(14.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Icon(
+                                Icons.Default.NotificationsActive,
+                                contentDescription = "Notification Display",
+                                tint = MaterialTheme.colorScheme.primary
+                            )
+                            Spacer(Modifier.width(12.dp))
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    "Allow Service Notification",
+                                    fontWeight = FontWeight.Bold,
+                                    style = MaterialTheme.typography.titleSmall
+                                )
+                                Text(
+                                    "Required on Android 13+ to show persistent SoundBox status.",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                            FilledTonalButton(
+                                onClick = {
+                                    postNotifPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                                }
+                            ) {
+                                Text("Allow", fontWeight = FontWeight.Bold)
+                            }
+                        }
+                    }
+                }
+            }
+
+            if (uiState.appSettings.smsDetectionEnabled && !hasSmsPermission) {
+                item {
+                    val isDark = LocalIsDarkTheme.current
+                    ThreeDTactileCard(
+                        containerColor = if (isDark) Color(0xFF1F160A) else Color(0xFFFFF7ED),
+                        depthColor = Color(0xFFFDBA74),
+                        borderColor = if (isDark) BrandAmber.copy(alpha = 0.45f) else Color(0xFFFB923C)
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(14.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Icon(Icons.Default.Warning, contentDescription = "SMS Permission", tint = AppSemanticColors.amberText)
+                            Spacer(Modifier.width(12.dp))
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    "Bank SMS Permission Needed",
+                                    fontWeight = FontWeight.Bold,
+                                    style = MaterialTheme.typography.titleSmall,
+                                    color = if (isDark) Color(0xFFFED7AA) else Color(0xFF9A3412)
+                                )
+                                Text(
+                                    "Allow SMS read permission to also detect bank SMS alerts.",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = if (isDark) Color(0xFFFDBA74) else Color(0xFFC2410C)
+                                )
+                            }
+                            FilledTonalButton(
+                                onClick = {
+                                    smsPermissionLauncher.launch(Manifest.permission.RECEIVE_SMS)
+                                }
+                            ) {
+                                Text("Allow", fontWeight = FontWeight.Bold)
                             }
                         }
                     }

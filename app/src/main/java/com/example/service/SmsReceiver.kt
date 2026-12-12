@@ -20,36 +20,40 @@ class SmsReceiver : BroadcastReceiver() {
 
     companion object {
         private const val TAG = "SoundBoxSmsReceiver"
+
+        private val BANK_SENDER_KEYWORDS = listOf(
+            "HDFC", "ICICI", "SBI", "AXIS", "KOTAK", "PNB",
+            "CENT", "BOI", "UNION", "CANARA", "CANBNK", "INDUS", "YES",
+            "IDFC", "RBL", "PAYTM", "PHONEPE", "GPAY", "BHIM", "BHARATPE",
+            "BANK", "PAY", "UPI", "NEFT", "IMPS", "RTGS", "ALERTS", "TXN", "BNK",
+            "BOB", "BARODA", "AUBANK", "AIRTEL", "JIO", "FEDERAL", "UCO", "IOB"
+        )
+
+        // Supports modern Indian TRAI DLT headers such as AX-HDFCBK-S, VM-ICICIB-T, JD-SBIUPI-S
+        private val TRAI_HEADER_REGEX = Regex("""^[A-Za-z]{2}-[A-Za-z0-9]{3,9}(?:-[STG])?$""")
+
+        internal fun isEligibleBankSender(rawSender: String?): Boolean {
+            val sender = rawSender?.trim()?.uppercase() ?: return false
+            if (sender.isBlank()) return false
+            // Reject Indian TRAI DLT promotional SMS headers (ending in -P)
+            if (sender.endsWith("-P")) return false
+            return BANK_SENDER_KEYWORDS.any { sender.contains(it) } ||
+                TRAI_HEADER_REGEX.matches(sender)
+        }
     }
-
-    private val BANK_SENDER_KEYWORDS = listOf(
-        "HDFC", "ICICI", "SBI", "AXIS", "KOTAK", "PNB",
-        "CENT", "BOI", "UNION", "CANARA", "CANBNK", "INDUS", "YES",
-        "IDFC", "RBL", "PAYTM", "PHONEPE", "GPAY", "BHIM", "BHARATPE",
-        "BANK", "PAY", "UPI", "NEFT", "IMPS", "RTGS", "ALERTS", "TXN", "BNK",
-        "BOB", "BARODA", "AUBANK", "AIRTEL", "JIO", "FEDERAL", "UCO", "IOB"
-    )
-
-    private val TRAI_HEADER_REGEX = Regex("""^[A-Za-z]{2}-[A-Za-z0-9]{4,9}$""")
 
     override fun onReceive(context: Context, intent: Intent) {
         if (intent.action != Telephony.Sms.Intents.SMS_RECEIVED_ACTION) return
-        
+
         val messages = Telephony.Sms.Intents.getMessagesFromIntent(intent)
         if (messages.isNullOrEmpty()) return
 
-        val sender = messages.firstOrNull()?.originatingAddress?.uppercase() ?: return
+        val sender = messages.firstOrNull()?.originatingAddress?.trim()?.uppercase() ?: return
+        if (!isEligibleBankSender(sender)) return
 
-        // Reject Indian TRAI DLT promotional SMS headers (ending in -P)
-        if (sender.endsWith("-P")) return
+        val fullText = messages.joinToString(" ") { it.messageBody ?: "" }.trim()
+        if (fullText.isBlank()) return
 
-        val isBankSender = BANK_SENDER_KEYWORDS.any { sender.contains(it) } ||
-                           TRAI_HEADER_REGEX.matches(sender)
-        
-        if (!isBankSender) return
-        
-        val fullText = messages.joinToString(" ") { it.messageBody }
-        
         val pendingResult = goAsync()
         val exceptionHandler = CoroutineExceptionHandler { _, throwable ->
             Log.e(TAG, "Unhandled error in SmsReceiver coroutine: ${throwable.message}", throwable)
@@ -59,9 +63,13 @@ class SmsReceiver : BroadcastReceiver() {
         CoroutineScope(Dispatchers.IO + SupervisorJob() + exceptionHandler).launch {
             try {
                 AppModule.getOrInit(context)
-                val settings = AppModule.settingsRepository?.getSettings()?.first() ?: return@launch
+                val settings = try {
+                    AppModule.settingsRepository?.getSettings()?.first()
+                } catch (_: Throwable) {
+                    null
+                } ?: AppModule.settingsRepository?.getLatestSettings() ?: return@launch
                 if (!settings.isEnabled || !settings.smsDetectionEnabled) return@launch
-                
+
                 val result = PaymentParser.parse(fullText)
                 if (result.amount != null && result.isCredit) {
                     val bankName = when {
@@ -93,13 +101,18 @@ class SmsReceiver : BroadcastReceiver() {
 
                     val hasSubscriber = (AppModule.paymentEventBus?.events?.subscriptionCount?.value ?: 0) > 0
                     if ((!SoundBoxForegroundService.isRunning || !hasSubscriber) && settings.isEnabled) {
-                        try {
-                            SoundBoxForegroundService.start(context, event)
-                        } catch (e: Throwable) {
-                            Log.w(TAG, "Could not start service: ${e.message}")
+                        val started = SoundBoxForegroundService.start(context, event)
+                        if (!started) {
+                            Log.w(TAG, "ForegroundService start blocked/failed in SmsReceiver; using direct fallback pipeline")
+                            SoundBoxForegroundService.processPaymentEvent(context, event)
                         }
                     } else {
-                        AppModule.paymentEventBus?.emit(event)
+                        val bus = AppModule.paymentEventBus
+                        if (bus != null) {
+                            bus.emit(event)
+                        } else {
+                            SoundBoxForegroundService.processPaymentEvent(context, event)
+                        }
                     }
                 }
             } catch (e: Throwable) {

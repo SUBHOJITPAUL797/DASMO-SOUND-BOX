@@ -27,6 +27,8 @@ import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 
 enum class ServiceLifecycleState {
     STOPPED,
@@ -57,6 +59,8 @@ class SoundBoxForegroundService : LifecycleService() {
         const val EXTRA_RAW_TEXT = "extra_raw_text"
         const val EXTRA_SOURCE_TYPE = "extra_source_type"
 
+        private val paymentProcessingMutex = Mutex()
+
         @Volatile
         var lifecycleState: ServiceLifecycleState = ServiceLifecycleState.STOPPED
             private set
@@ -70,8 +74,8 @@ class SoundBoxForegroundService : LifecycleService() {
             isRunning = (newState == ServiceLifecycleState.RUNNING)
         }
         
-        fun start(context: Context, initialEvent: PaymentEvent? = null) {
-            try {
+        fun start(context: Context, initialEvent: PaymentEvent? = null): Boolean {
+            return try {
                 val intent = Intent(context, SoundBoxForegroundService::class.java).apply {
                     if (initialEvent != null) {
                         putExtra(EXTRA_AMOUNT, initialEvent.amount)
@@ -84,8 +88,10 @@ class SoundBoxForegroundService : LifecycleService() {
                     }
                 }
                 ContextCompat.startForegroundService(context, intent)
+                true
             } catch (e: Throwable) {
                 Log.e(TAG, "Failed to start foreground service: ${e.message}")
+                false
             }
         }
         
@@ -94,6 +100,98 @@ class SoundBoxForegroundService : LifecycleService() {
                 context.stopService(Intent(context, SoundBoxForegroundService::class.java))
             } catch (e: Throwable) {
                 Log.e(TAG, "Failed to stop foreground service: ${e.message}")
+            }
+        }
+
+        /**
+         * Serialized payment announcement & persistence pipeline.
+         * Can be invoked by the ForegroundService queue worker OR directly as a fallback
+         * when background foreground-service start restrictions prevent launching the service.
+         */
+        suspend fun processPaymentEvent(context: Context, event: PaymentEvent): PaymentPipelineOutcome {
+            val appCtx = context.applicationContext
+            return paymentProcessingMutex.withLock {
+                val powerManager = appCtx.getSystemService(Context.POWER_SERVICE) as? PowerManager
+                val wakeLock = powerManager?.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "SoundBox:AnnouncementWakelock")
+                try {
+                    wakeLock?.acquire(15000L) // Keep CPU awake max 15 seconds for audio announcement
+                } catch (e: Throwable) {
+                    Log.w(TAG, "Could not acquire wakelock: ${e.message}")
+                }
+
+                try {
+                    AppModule.getOrInit(appCtx)
+                    ChimePlayer.init(appCtx)
+                    val settings = AppModule.settingsRepository?.getLatestSettings()
+                        ?: return@withLock PaymentPipelineOutcome.MissingDependencies
+                    if (!settings.isEnabled) return@withLock PaymentPipelineOutcome.ServiceDisabled
+
+                    val dedupEngine = AppModule.dedupEngine ?: return@withLock PaymentPipelineOutcome.MissingDependencies
+                    val ttsEngine = AppModule.ttsEngine ?: return@withLock PaymentPipelineOutcome.MissingDependencies
+                    val saveTransaction = AppModule.saveTransactionUseCase ?: return@withLock PaymentPipelineOutcome.MissingDependencies
+
+                    val dedupKey = dedupEngine.generateKey(event.amount, event.payerName, event.refId)
+                    val isDuplicate = dedupEngine.isDuplicate(event.amount, event.payerName, event.refId)
+
+                    val enrichedEvent = event.copy(dedupKey = dedupKey)
+
+                    if (isDuplicate) {
+                        saveTransaction(enrichedEvent, AnnouncementStatus.DUPLICATE_SKIPPED, null)
+                        return@withLock PaymentPipelineOutcome.DuplicateSkipped
+                    }
+
+                    if (settings.minAmountThreshold > 0 && event.amount < settings.minAmountThreshold) {
+                        Log.d(TAG, "Skipping payment below threshold: ${event.amount} < ${settings.minAmountThreshold}")
+                        saveTransaction(enrichedEvent, AnnouncementStatus.BELOW_THRESHOLD, "Below threshold ₹${settings.minAmountThreshold}")
+                        return@withLock PaymentPipelineOutcome.BelowThreshold
+                    }
+
+                    val announcementText = ttsEngine.buildAnnouncementText(
+                        amount = event.amount,
+                        prefixEnabled = settings.customPrefixEnabled,
+                        prefix = settings.customPrefix,
+                        suffixEnabled = settings.customSuffixEnabled,
+                        suffix = settings.customSuffix,
+                        language = settings.language,
+                        payerName = if (settings.announcePayerName) event.payerName else null,
+                        bilingualEnabled = settings.bilingualEnabled
+                    )
+
+                    if (settings.flashAlertEnabled) {
+                        FlashAlertManager.triggerFlash(appCtx, 2)
+                    }
+
+                    // Coordinate AudioFocus and stream volume BEFORE chime playback
+                    val sessionToken = ttsEngine.acquireSessionToken(settings.announcementVolume)
+                    try {
+                        if (settings.chimeEnabled) {
+                            ChimePlayer.play(appCtx, settings.chimeSound, settings.announcementVolume)
+                        }
+
+                        // Suspend until TTS announcement finishes completely (NO overlap)
+                        ttsEngine.announceSuspend(
+                            text = announcementText,
+                            volume = settings.announcementVolume,
+                            rate = settings.speechRate,
+                            pitch = settings.voicePitch,
+                            voiceName = settings.voiceName,
+                            manageSession = false
+                        )
+                    } finally {
+                        ttsEngine.releaseSessionToken(sessionToken)
+                    }
+
+                    saveTransaction(enrichedEvent, AnnouncementStatus.ANNOUNCED, announcementText)
+                    PaymentPipelineOutcome.Announced(announcementText)
+                } finally {
+                    try {
+                        if (wakeLock?.isHeld == true) {
+                            wakeLock.release()
+                        }
+                    } catch (_: Throwable) {
+                        // Ignore wake lock release error
+                    }
+                }
             }
         }
     }
@@ -108,8 +206,14 @@ class SoundBoxForegroundService : LifecycleService() {
         updateLifecycleState(ServiceLifecycleState.STARTING)
 
         // Call startForeground immediately in onCreate to prevent ForegroundServiceDidNotStartInTimeException
-        startForegroundSafely()
-        updateLifecycleState(ServiceLifecycleState.RUNNING)
+        val foregroundStarted = startForegroundSafely()
+        if (foregroundStarted) {
+            updateLifecycleState(ServiceLifecycleState.RUNNING)
+        } else {
+            updateLifecycleState(ServiceLifecycleState.STOPPED)
+            stopSelf()
+            return
+        }
 
         lifecycleScope.launch(Dispatchers.IO) {
             try {
@@ -150,8 +254,12 @@ class SoundBoxForegroundService : LifecycleService() {
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         super.onStartCommand(intent, flags, startId)
-        updateLifecycleState(ServiceLifecycleState.RUNNING)
-        startForegroundSafely()
+        val foregroundStarted = startForegroundSafely()
+        if (foregroundStarted) {
+            updateLifecycleState(ServiceLifecycleState.RUNNING)
+        } else {
+            updateLifecycleState(ServiceLifecycleState.STOPPED)
+        }
 
         if (intent != null && intent.hasExtra(EXTRA_AMOUNT)) {
             val amount = intent.getDoubleExtra(EXTRA_AMOUNT, 0.0)
@@ -181,24 +289,36 @@ class SoundBoxForegroundService : LifecycleService() {
         return START_STICKY
     }
 
-    private fun startForegroundSafely() {
-        try {
+    private fun startForegroundSafely(): Boolean {
+        return try {
             val notification = buildNotification()
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-                val serviceType = ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC or 
-                                  ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK
-                startForeground(NOTIFICATION_ID, notification, serviceType)
+                // Prefer MEDIA_PLAYBACK to avoid Android 15+ 6-hour dataSync time limit crashes
+                startForeground(
+                    NOTIFICATION_ID,
+                    notification,
+                    ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK
+                )
             } else {
                 startForeground(NOTIFICATION_ID, notification)
             }
+            true
         } catch (e: Throwable) {
             Log.e(TAG, "Error starting foreground notification: ${e.message}")
             try {
                 startForeground(NOTIFICATION_ID, buildNotification())
+                true
             } catch (e2: Throwable) {
                 Log.e(TAG, "Fallback startForeground failed: ${e2.message}")
+                false
             }
         }
+    }
+
+    override fun onTimeout(startId: Int, fgsType: Int) {
+        Log.w(TAG, "Foreground service timeout triggered (startId=$startId, type=$fgsType), stopping gracefully")
+        updateLifecycleState(ServiceLifecycleState.STOPPED)
+        stopSelf(startId)
     }
 
     private fun observePaymentEvents() {
@@ -234,86 +354,7 @@ class SoundBoxForegroundService : LifecycleService() {
     }
 
     private suspend fun processPaymentEventSequential(event: PaymentEvent): PaymentPipelineOutcome {
-        val powerManager = getSystemService(Context.POWER_SERVICE) as? PowerManager
-        val wakeLock = powerManager?.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "SoundBox:AnnouncementWakelock")
-        try {
-            wakeLock?.acquire(15000L) // Keep CPU awake max 15 seconds for audio announcement
-        } catch (e: Throwable) {
-            Log.w(TAG, "Could not acquire wakelock: ${e.message}")
-        }
-
-        try {
-            AppModule.getOrInit(applicationContext)
-            val settings = AppModule.settingsRepository?.getLatestSettings()
-                ?: return PaymentPipelineOutcome.MissingDependencies
-            if (!settings.isEnabled) return PaymentPipelineOutcome.ServiceDisabled
-
-            val dedupEngine = AppModule.dedupEngine ?: return PaymentPipelineOutcome.MissingDependencies
-            val ttsEngine = AppModule.ttsEngine ?: return PaymentPipelineOutcome.MissingDependencies
-            val saveTransaction = AppModule.saveTransactionUseCase ?: return PaymentPipelineOutcome.MissingDependencies
-            
-            val dedupKey = dedupEngine.generateKey(event.amount, event.payerName, event.refId)
-            val isDuplicate = dedupEngine.isDuplicate(event.amount, event.payerName, event.refId)
-            
-            val enrichedEvent = event.copy(dedupKey = dedupKey)
-            
-            if (isDuplicate) {
-                saveTransaction(enrichedEvent, AnnouncementStatus.DUPLICATE_SKIPPED, null)
-                return PaymentPipelineOutcome.DuplicateSkipped
-            }
-
-            if (settings.minAmountThreshold > 0 && event.amount < settings.minAmountThreshold) {
-                Log.d(TAG, "Skipping payment below threshold: ${event.amount} < ${settings.minAmountThreshold}")
-                saveTransaction(enrichedEvent, AnnouncementStatus.BELOW_THRESHOLD, "Below threshold ₹${settings.minAmountThreshold}")
-                return PaymentPipelineOutcome.BelowThreshold
-            }
-
-            val announcementText = ttsEngine.buildAnnouncementText(
-                amount = event.amount,
-                prefixEnabled = settings.customPrefixEnabled,
-                prefix = settings.customPrefix,
-                suffixEnabled = settings.customSuffixEnabled,
-                suffix = settings.customSuffix,
-                language = settings.language,
-                payerName = if (settings.announcePayerName) event.payerName else null,
-                bilingualEnabled = settings.bilingualEnabled
-            )
-            
-            if (settings.flashAlertEnabled) {
-                FlashAlertManager.triggerFlash(applicationContext, 2)
-            }
-
-            // Coordinate AudioFocus and stream volume BEFORE chime playback
-            val sessionToken = ttsEngine.acquireSessionToken(settings.announcementVolume)
-            try {
-                if (settings.chimeEnabled) {
-                    ChimePlayer.play(applicationContext, settings.chimeSound, settings.announcementVolume)
-                }
-
-                // Suspend until TTS announcement finishes completely (NO overlap)
-                ttsEngine.announceSuspend(
-                    text = announcementText,
-                    volume = settings.announcementVolume,
-                    rate = settings.speechRate,
-                    pitch = settings.voicePitch,
-                    voiceName = settings.voiceName,
-                    manageSession = false
-                )
-            } finally {
-                ttsEngine.releaseSessionToken(sessionToken)
-            }
-            
-            saveTransaction(enrichedEvent, AnnouncementStatus.ANNOUNCED, announcementText)
-            return PaymentPipelineOutcome.Announced(announcementText)
-        } finally {
-            try {
-                if (wakeLock?.isHeld == true) {
-                    wakeLock.release()
-                }
-            } catch (e: Throwable) {
-                // Ignore wake lock release error
-            }
-        }
+        return processPaymentEvent(applicationContext, event)
     }
 
     private fun buildNotification(): Notification {

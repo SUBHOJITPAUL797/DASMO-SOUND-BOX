@@ -9,8 +9,16 @@ object PaymentParser {
     private val DEBIT_KEYWORDS = listOf(
         "debited", "deducted", "amount debited", "debited from", "paid from your", "paid from a/c",
         "transferred from your", "sent from your", "you paid", "you sent", "you have paid", "you have sent",
-        "failed", "declined", "reversed", "refund initiated", "purchase of", "bill payment",
-        "dr in", "dr.", "paid at", "spent on", "withdrawn"
+        "money sent", "payment sent", "failed", "declined", "reversed", "refund initiated", "purchase of",
+        "bill payment", "dr in", "dr.", "spent on", "withdrawn"
+    )
+
+    private val PAID_AT_DEBIT_REGEX = Regex(
+        """(?i)\bpaid\s+at\s+(?!your\s+(?:store|shop|outlet|counter|qr)\b)"""
+    )
+
+    private val OUTGOING_TRANSFER_REGEX = Regex(
+        """(?i)^\s*(?:paid|sent|transferred)\s+(?:₹|rs\.?|inr)?\s*[\d,]+(?:\.\d{1,2})?\s+to\s+(?!you\b|your\b)"""
     )
 
     private val REQUEST_KEYWORDS = listOf(
@@ -22,9 +30,11 @@ object PaymentParser {
     /**
      * Rejects promotional notifications, WhatsApp/SMS loan offers, deposit/FD/investment alerts,
      * cashback/scratch-card offers, bill-due reminders, autopay mandates, OTPs, and failed/pending states.
+     * Note: pending/processing/initiated only reject when describing the payment itself (e.g.
+     * "is pending confirmation", "payment initiated"), NOT settlement notes following "received".
      */
     private val PROMO_LOAN_EXCLUDE_REGEX = Regex(
-        """(?i)(?:\b(?:loan|loans|pre-?approved|preapproved|credit\s+limit|credit\s+line|credit\s+score|cibil|pay\s*later|borrow|emi|sanctioned|eligibility|eligible\s+for|apply\s+now|claim\s+now|avail\s+now|unlock\s+up\s+to|cashback\s+up\s+to|win\s+up\s+to|earn\s+up\s+to|get\s+up\s+to|up\s+to\s*(?:₹|rs\.?|inr)|flat\s*(?:₹|rs\.?|inr)|scratch\s*card|voucher|coupon|jackpot|refer\s*(?:&|and)\s*earn|referral|discount|%\s*off|offer|offers|limited\s+(?:time|period)|festive\s+deal|fixed\s+deposit|recurring\s+deposit|term\s+deposit|security\s+deposit|minimum\s+deposit|initial\s+deposit|deposit\s+now|make\s+a\s+deposit|deposit\s+money|deposit\s+to|deposit\s+of|deposit\s+alert|deposit\s+successful|fd\s+booked|fd\s+matured|add\s+money\s+to|mutual\s+fund|sip\s+of|insurance|premium\s+due|bill\s+due|payment\s+due|due\s+date|due\s+on|overdue|pay\s+before|pay\s+by|autopay|mandate|upcoming\s+payment|scheduled\s+payment|reminder|recharge\s+now|expiring|expires\s+on|otp|one\s+time\s+password|verification\s+code|interest\s+rate|processing\s+fee|kyc\s+pending|complete\s+kyc|pending|processing|initiated|cancelled|canceled|unsuccessful|timed\s+out|congratulations|you\s+won|won\s+(?:₹|rs))\b|लोन|ऋण|ऑफर|कैशबैक|ब्याज|किस्त|ईएमआई|बकाया|ओटीपी)"""
+        """(?i)(?:\b(?:loan|loans|pre-?approved|preapproved|credit\s+limit|credit\s+line|credit\s+score|cibil|pay\s*later|borrow|emi|sanctioned|eligibility|eligible\s+for|apply\s+now|claim\s+now|avail\s+now|unlock\s+up\s+to|cashback\s+up\s+to|win\s+up\s+to|earn\s+up\s+to|get\s+up\s+to|up\s+to\s*(?:₹|rs\.?|inr)|flat\s*(?:₹|rs\.?|inr)|scratch\s*card|voucher|coupon|jackpot|refer\s*(?:&|and)\s*earn|referral|discount|%\s*off|offer|offers|limited\s+(?:time|period)|festive\s+deal|fixed\s+deposit|recurring\s+deposit|term\s+deposit|security\s+deposit|minimum\s+deposit|initial\s+deposit|deposit\s+now|make\s+a\s+deposit|deposit\s+money|deposit\s+to|deposit\s+of|deposit\s+alert|deposit\s+successful|fd\s+booked|fd\s+matured|add\s+money\s+to|mutual\s+fund|sip\s+of|insurance|premium\s+due|bill\s+due|payment\s+due|due\s+date|due\s+on|overdue|pay\s+before|pay\s+by|autopay|mandate|upcoming\s+payment|scheduled\s+payment|reminder|recharge\s+now|expiring|expires\s+on|otp|one\s+time\s+password|verification\s+code|interest\s+rate|processing\s+fee|kyc\s+pending|complete\s+kyc|(?<!settlement\s)is\s+pending|pending\s+confirmation|transaction\s+pending|payment\s+pending|payment\s+initiated|currently\s+processing|(?<!settlement\s)is\s+processing|cancelled|canceled|unsuccessful|timed\s+out|congratulations|you\s+won|won\s+(?:₹|rs))\b|लोन|ऋण|ऑफर|कैशबैक|ब्याज|किस्त|ईएमआई|बकाया|ओटीपी)"""
     )
 
     /**
@@ -38,7 +48,7 @@ object PaymentParser {
     )
 
     private val CREDIT_KEYWORD_REGEX = Regex(
-        """(?i)(?:\b(?:received|credited|added\s+to|sent\s+to\s+your|sent\s+to\s+you|paid\s+to\s+you|paid\s+to\s+your|transferred\s+to\s+you|transferred\s+to\s+your|money\s+received|amount\s+received|payment\s+received|cr|gained|sent\s+you|paid\s+you|loaded\s+with|money\s+in|payment\s+from|received\s+from|received\s+in\s+your|credited\s+to|credited\s+in|deposited\s+in\s+your|deposited\s+to\s+your|has\s+been\s+deposited)\b|प्राप्त|मिले|भेजे|जमा\s+(?:हुए|हुआ|किए))"""
+        """(?i)(?:\b(?:received|credited|added\s+(?:to|into)|sent\s+to\s+your|sent\s+to\s+you|paid\s+to\s+you|paid\s+to\s+your|paid\s+on\s+your|paid\s+at\s+your|transferred\s+(?:to|into)\s+you|transferred\s+(?:to|into)\s+your|money\s+received|amount\s+received|payment\s+received|cr|gained|sent\s+you|paid\s+you|you(?:'ve)?\s+got|loaded\s+with|money\s+in|payment\s+from|received\s+from|received\s+(?:in|into)\s+your|credited\s+(?:to|in|into)|deposited\s+(?:in|to|into)\s+your|has\s+been\s+deposited)\b|प्राप्त|मिले|भेजे|जमा\s+(?:हुए|हुआ|किए))"""
     )
 
     private val NON_NAME_KEYWORDS = setOf(
@@ -79,51 +89,56 @@ object PaymentParser {
 
     private val CREDIT_PATTERNS = listOf(
         // "credited by/with/of Rs 500" or "credited with INR 500.00"
-        Regex("""(?:credited|credit)\s+(?:by|with|of|for)?\s*(?:₹\s*|Rs\.?\s*|INR\s*|rupees?\s*)([\d,]+(?:\.\d{1,2})?)""", RegexOption.IGNORE_CASE),
+        Regex("""(?:credited|credit)\s+(?:by|with|of|for)?\s*(?:₹\s*|R[se]\.?\s*|INR\s*|rupees?\s*)([\d,]+(?:\.\d{1,2})?)""", RegexOption.IGNORE_CASE),
         // "Rs 500 has been credited/received" or "Rs 500 successfully credited/received"
-        Regex("""(?:₹\s*|Rs\.?\s*|INR\s*)([\d,]+(?:\.\d{1,2})?)\s+(?:has\s+been\s+)?(?:successfully\s+)?(?:credited|added\s+to\s+your|deposited\s+(?:in|to)\s+your|received)(?:\s+successfully)?""", RegexOption.IGNORE_CASE),
+        Regex("""(?:₹\s*|R[se]\.?\s*|INR\s*)([\d,]+(?:\.\d{1,2})?)\s+(?:has\s+been\s+)?(?:successfully\s+)?(?:credited|added\s+(?:to|into)\s+your|deposited\s+(?:in|to|into)\s+your|received)(?:\s+successfully)?""", RegexOption.IGNORE_CASE),
         // "received / money received / payment received: Rs 500"
-        Regex("""(?:(?:payment|money|amount)\s+)?(?:received|got|credited|you've\s+received|you\s+have\s+received)\s*[:!–-]?\s*(?:a\s+)?(?:payment\s+of\s+)?(?:of\s+)?(?:₹\s*|Rs\.?\s*|INR\s*|rupees?\s*)([\d,]+(?:\.\d{1,2})?)""", RegexOption.IGNORE_CASE),
+        Regex("""(?:(?:payment|money|amount)\s+)?(?:received|got|credited|you've\s+received|you\s+have\s+received|you've\s+got|you\s+got)\s*[:!–-]?\s*(?:a\s+)?(?:payment\s+of\s+)?(?:of\s+)?(?:₹\s*|R[se]\.?\s*|INR\s*|rupees?\s*)([\d,]+(?:\.\d{1,2})?)""", RegexOption.IGNORE_CASE),
         // "payment/money/amount received: ₹500"
-        Regex("""(?:payment|money|amount)\s+received\s*[:!–-]?\s*(?:of|for)?\s*(?:₹\s*|Rs\.?\s*|INR\s*|rupees?\s*)([\d,]+(?:\.\d{1,2})?)""", RegexOption.IGNORE_CASE),
+        Regex("""(?:payment|money|amount)\s+received\s*[:!–-]?\s*(?:of|for)?\s*(?:₹\s*|R[se]\.?\s*|INR\s*|rupees?\s*)([\d,]+(?:\.\d{1,2})?)""", RegexOption.IGNORE_CASE),
+        // "Payment successful/complete: ₹500 from Rahul"
+        Regex("""payment\s+(?:successful|success|complete|completed)\s*[:!•–-]?\s*(?:₹\s*|R[se]\.?\s*|INR\s*|rupees?\s*)([\d,]+(?:\.\d{1,2})?)\s+(?:from|to\s+your)""", RegexOption.IGNORE_CASE),
         // "Rs 500 received / sent to your / paid to your / transferred to your a/c"
-        Regex("""(?:₹\s*|Rs\.?\s*|INR\s*)([\d,]+(?:\.\d{1,2})?)\s+(?:has\s+been\s+)?(?:received|sent\s+to\s+your|paid\s+to\s+your|deposited\s+(?:in|to)\s+your|added\s+to\s+your|transferred\s+to\s+your)""", RegexOption.IGNORE_CASE),
+        Regex("""(?:₹\s*|R[se]\.?\s*|INR\s*)([\d,]+(?:\.\d{1,2})?)\s+(?:has\s+been\s+)?(?:received|sent\s+to\s+your|paid\s+(?:to|on)\s+your|deposited\s+(?:in|to|into)\s+your|added\s+(?:to|into)\s+your|transferred\s+(?:to|into)\s+your)""", RegexOption.IGNORE_CASE),
         // "sent/transferred/paid ₹ 500 to your account"
-        Regex("""(?:sent|transferred|paid)\s+(?:₹\s*|Rs\.?\s*|INR\s*)([\d,]+(?:\.\d{1,2})?)\s+(?:to\s+your|to\s+you)""", RegexOption.IGNORE_CASE),
-        // "₹ 500 received from Rohit Sharma"
-        Regex("""(?:₹\s*|Rs\.?\s*|INR\s*)([\d,]+(?:\.\d{1,2})?)\s+(?:received\s+)?(?:from)\s+([\p{L}\p{M}0-9\s.]{2,40})""", RegexOption.IGNORE_CASE),
+        Regex("""(?:sent|transferred|paid)\s+(?:₹\s*|R[se]\.?\s*|INR\s*)([\d,]+(?:\.\d{1,2})?)\s+(?:(?:to|into)\s+your|to\s+you|on\s+your)""", RegexOption.IGNORE_CASE),
+        // "₹ 500 received from Rohit Sharma" / "₹ 500 from Rohit Sharma"
+        Regex("""(?:₹\s*|R[se]\.?\s*|INR\s*)([\d,]+(?:\.\d{1,2})?)\s+(?:received\s+)?(?:from)\s+([\p{L}\p{M}0-9\s.]{2,40})""", RegexOption.IGNORE_CASE),
         // "a/c ending *1234 credited with Rs 500"
-        Regex("""a\/c\s*[\w*]*\s*(?:is|has\s+been)?\s*credited\s*(?:by|with|of)?\s*(?:₹\s*|Rs\.?\s*|INR\s*)?([\d,]+(?:\.\d{1,2})?)""", RegexOption.IGNORE_CASE),
+        Regex("""a\/c\s*[\w*]*\s*(?:is|has\s+been)?\s*credited\s*(?:by|with|of)?\s*(?:₹\s*|R[se]\.?\s*|INR\s*)?([\d,]+(?:\.\d{1,2})?)""", RegexOption.IGNORE_CASE),
         // "UPI/CR/500" or "IMPS CR Rs. 500"
-        Regex("""(?:UPI|NEFT|IMPS|RTGS)[\/\s]*(?:CR|CREDIT)[\/\s:]*(?:₹\s*|Rs\.?\s*|INR\s*)?([\d,]+(?:\.\d{1,2})?)""", RegexOption.IGNORE_CASE),
+        Regex("""(?:UPI|NEFT|IMPS|RTGS)[\/\s]*(?:CR|CREDIT)[\/\s:]*(?:₹\s*|R[se]\.?\s*|INR\s*)?([\d,]+(?:\.\d{1,2})?)""", RegexOption.IGNORE_CASE),
         // "sent you Rs. 500" / "paid you Rs 500" / "transferred you ₹ 500"
-        Regex("""(?:sent\s+you|paid\s+you|transferred\s+you|paid\s+to\s+you)\s*(?:₹\s*|Rs\.?\s*|INR\s*|rupees?\s*)([\d,]+(?:\.\d{1,2})?)""", RegexOption.IGNORE_CASE),
+        Regex("""(?:sent\s+you|paid\s+you|transferred\s+you|paid\s+to\s+you)\s*(?:₹\s*|R[se]\.?\s*|INR\s*|rupees?\s*)([\d,]+(?:\.\d{1,2})?)""", RegexOption.IGNORE_CASE),
         // "Kotak: Rs 500 credited"
-        Regex("""Kotak.*?(?:₹\s*|Rs\.?\s*|INR\s*)([\d,]+(?:\.\d{1,2})?)\s+(?:credited|received)""", RegexOption.IGNORE_CASE),
+        Regex("""Kotak.*?(?:₹\s*|R[se]\.?\s*|INR\s*)([\d,]+(?:\.\d{1,2})?)\s+(?:credited|received)""", RegexOption.IGNORE_CASE),
         // "BHIM: ₹ 500 received" or "BHIM UPI: ₹ 500 received"
-        Regex("""(?:BHIM|BHIM\s+UPI|UPI)[\s:–-]+(?:₹\s*|Rs\.?\s*|INR\s*)?([\d,]+(?:\.\d{1,2})?)\s*(?:₹\s*|Rs\.?\s*|INR\s*)?\s*(?:received|credited)""", RegexOption.IGNORE_CASE),
+        Regex("""(?:BHIM|BHIM\s+UPI|UPI)[\s:–-]+(?:₹\s*|R[se]\.?\s*|INR\s*)?([\d,]+(?:\.\d{1,2})?)\s*(?:₹\s*|R[se]\.?\s*|INR\s*)?\s*(?:received|credited)""", RegexOption.IGNORE_CASE),
         // "500.00 rupees received / credited"
-        Regex("""([\d,]+(?:\.\d{1,2})?)\s*(?:₹\s*|rupees?|inr|rs\.?)\s+(?:received|credited)""", RegexOption.IGNORE_CASE),
+        Regex("""([\d,]+(?:\.\d{1,2})?)\s*(?:₹\s*|rupees?|inr|r[se]\.?)\s+(?:received|credited)""", RegexOption.IGNORE_CASE),
         // "Payment of Rs 500.00 received"
-        Regex("""(?:Payment|Money)\s+of\s+(?:₹\s*|Rs\.?\s*|INR\s*)([\d,]+(?:\.\d{1,2})?)\s+received""", RegexOption.IGNORE_CASE),
+        Regex("""(?:Payment|Money)\s+of\s+(?:₹\s*|R[se]\.?\s*|INR\s*)([\d,]+(?:\.\d{1,2})?)\s+received""", RegexOption.IGNORE_CASE),
         // "Money in! ₹500"
-        Regex("""(?:Money\s+in!?|Loaded\s+with)\s*(?:₹\s*|Rs\.?\s*|INR\s*)([\d,]+(?:\.\d{1,2})?)""", RegexOption.IGNORE_CASE),
+        Regex("""(?:Money\s+in!?|Loaded\s+with)\s*(?:₹\s*|R[se]\.?\s*|INR\s*)([\d,]+(?:\.\d{1,2})?)""", RegexOption.IGNORE_CASE),
         // "credited to account ... ₹500"
-        Regex("""(?:credited\s+(?:to|in|into|with|for)\s+[^0-9\n]{0,35}?)(?:₹\s*|Rs\.?\s*|INR\s*|rupees?\s*)([\d,]+(?:\.\d{1,2})?)""", RegexOption.IGNORE_CASE),
-        // Hindi: "₹ 500 प्राप्त हुए / प्राप्त हुआ / मिले / जमा हुए"
-        Regex("""(?:₹\s*|Rs\.?\s*)([\d,]+(?:\.\d{1,2})?)\s+(?:प्राप्त\s+हुए?|मिले|जमा\s+(?:हुए?|किए\s+गए))(?:\s+हैं?)?""", RegexOption.IGNORE_CASE),
+        Regex("""(?:credited\s+(?:to|in|into|with|for)\s+[^0-9\n]{0,35}?)(?:₹\s*|R[se]\.?\s*|INR\s*|rupees?\s*)([\d,]+(?:\.\d{1,2})?)""", RegexOption.IGNORE_CASE),
+        // Hindi: "₹ 500 प्राप्त / प्राप्त हुए / प्राप्त हुआ / मिले / जमा हुए"
+        Regex("""(?:₹\s*|R[se]\.?\s*)([\d,]+(?:\.\d{1,2})?)\s+(?:प्राप्त(?:\s+हुए?)?|मिले|जमा\s+(?:हुए?|किए\s+गए))(?:\s+हैं?)?""", RegexOption.IGNORE_CASE),
         // Hindi: "भुगतान प्राप्त हुआ: ₹ 500"
-        Regex("""(?:भुगतान|रुपये|पैसे)\s+प्राप्त\s+हुए?\s*[:!–-]?\s*(?:₹\s*|Rs\.?\s*)([\d,]+(?:\.\d{1,2})?)""", RegexOption.IGNORE_CASE)
+        Regex("""(?:भुगतान|रुपये|पैसे)\s+प्राप्त\s+हुए?\s*[:!–-]?\s*(?:₹\s*|R[se]\.?\s*)([\d,]+(?:\.\d{1,2})?)""", RegexOption.IGNORE_CASE),
+        // Symbol-less explicit receipt fallback: "Received 500 from Rahul" / "500 received from Rahul"
+        Regex("""(?:received|credited|sent\s+you|paid\s+you)\s+([\d,]+(?:\.\d{1,2})?)\s+(?:from|via|in|to|on)\b""", RegexOption.IGNORE_CASE),
+        Regex("""\b([\d,]+(?:\.\d{1,2})?)\s+(?:received|credited)\s+(?:from|to\s+your|in\s+your)\b""", RegexOption.IGNORE_CASE)
     )
 
     private val APP_AMOUNT_PATTERN = Regex(
-        """(?:₹\s*|Rs\.?\s*|INR\s*)([\d,]+(?:\.\d{1,2})?)|([\d,]+(?:\.\d{1,2})?)\s*(?:₹|Rs\.?|INR|rupees?)""",
+        """(?:₹\s*|R[se]\.?\s*|INR\s*)([\d,]+(?:\.\d{1,2})?)|([\d,]+(?:\.\d{1,2})?)\s*(?:₹|R[se]\.?|INR|rupees?)""",
         RegexOption.IGNORE_CASE
     )
 
     private val SECONDARY_AMOUNT_PATTERNS = listOf(
-        Regex("""(?:₹\s*|Rs\.?\s*|INR\s*)([\d,]+(?:\.\d{1,2})?)""", RegexOption.IGNORE_CASE),
-        Regex("""([\d,]+(?:\.\d{1,2})?)\s*(?:₹\s*|Rs\.?|rupees?)""", RegexOption.IGNORE_CASE)
+        Regex("""(?:₹\s*|R[se]\.?\s*|INR\s*)([\d,]+(?:\.\d{1,2})?)""", RegexOption.IGNORE_CASE),
+        Regex("""([\d,]+(?:\.\d{1,2})?)\s*(?:₹\s*|R[se]\.?|rupees?)""", RegexOption.IGNORE_CASE)
     )
 
     private val PAYER_NAME_PATTERNS = listOf(
@@ -190,7 +205,9 @@ object PaymentParser {
             return ParseResult(amount = null, isCredit = false, rawText = text)
         }
 
-        val hasDebitKeyword = DEBIT_KEYWORDS.any { normalized.contains(it) }
+        val hasDebitKeyword = DEBIT_KEYWORDS.any { normalized.contains(it) } ||
+            PAID_AT_DEBIT_REGEX.containsMatchIn(cleanText) ||
+            OUTGOING_TRANSFER_REGEX.containsMatchIn(cleanText)
         val hasCreditKeyword = CREDIT_KEYWORD_REGEX.containsMatchIn(cleanText)
 
         // 4. Strict debit exclusion
@@ -297,6 +314,8 @@ object PaymentParser {
         // ONLY allowed for verified pure UPI/merchant packages (NEVER WhatsApp, SMS, or loan/promo apps)
         val isPureUpiPackage = packageName != null && (
             KnownPaymentApps.TRUSTED_UPI_ONLY_PACKAGES.contains(packageName) ||
+                packageName.startsWith("com.phonepe.") ||
+                packageName.contains("bharatpe") ||
                 packageName.contains("npci") ||
                 packageName.contains("bhim") ||
                 packageName.contains("paisa")
@@ -409,6 +428,15 @@ object PaymentParser {
         name = name.replace(VPA_DASH_REGEX, "")
         name = name.replace(VPA_PLAIN_REGEX, "")
 
+        // Strip leading app-brand prefixes (e.g. "PhonePe Rahul Sharma" when title precedes text)
+        // BEFORE running COMBINED_NOISE_REGEX so trailing noise rules don't wipe the entire name.
+        val leadingBrandPrefixes = setOf("phonepe", "paytm", "gpay", "bhim", "bharatpe", "business")
+        var preWords = name.trim().split(WHITESPACE_REGEX).filter { it.isNotBlank() }
+        while (preWords.size > 1 && leadingBrandPrefixes.contains(preWords.first().lowercase().trimEnd(':', '-', '•'))) {
+            preWords = preWords.drop(1)
+        }
+        name = preWords.joinToString(" ")
+
         name = name.replace(COMBINED_NOISE_REGEX, "")
 
         name = name.trim {
@@ -417,10 +445,12 @@ object PaymentParser {
                 Character.getType(it).toByte() != Character.COMBINING_SPACING_MARK
         }
 
-        if (name.length < 2 || name.length > 35) return null
-        if (!name.any { it.isLetter() }) return null
+        val cleanedWords = name.split(" ").filter { it.isNotBlank() }
+        val rejoined = cleanedWords.joinToString(" ")
+        if (rejoined.length < 2 || rejoined.length > 35) return null
+        if (!rejoined.any { it.isLetter() }) return null
 
-        val lowerWords = name.lowercase().split(WHITESPACE_REGEX)
+        val lowerWords = rejoined.lowercase().split(WHITESPACE_REGEX)
         if (lowerWords.any { NON_NAME_KEYWORDS.contains(it) } && lowerWords.size == 1) {
             return null
         }
@@ -428,8 +458,7 @@ object PaymentParser {
             return null
         }
 
-        return name.split(" ")
-            .filter { it.isNotBlank() }
+        return cleanedWords
             .joinToString(" ") { word ->
                 word.lowercase(Locale.getDefault())
                     .replaceFirstChar { if (it.isLowerCase()) it.titlecase(Locale.getDefault()) else it.toString() }

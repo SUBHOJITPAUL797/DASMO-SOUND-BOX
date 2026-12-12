@@ -1,9 +1,15 @@
 package com.example.presentation.screens.settings
 
+import android.Manifest
 import android.content.Context
 import android.content.Intent
 import android.provider.Settings
 import android.widget.Toast
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
@@ -69,6 +75,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -108,6 +115,7 @@ import com.example.ui.theme.SoftPinkContainer
 import com.example.ui.theme.SoftYellowContainer
 import com.example.util.AdminAuthManager
 import com.example.util.ChimePlayer
+import com.example.util.PermissionHelper
 import com.example.util.TtsEngine
 import com.example.util.VoiceOption
 import com.example.util.update.AppUpdateInfo
@@ -929,6 +937,37 @@ fun DetectionReliabilitySection(
     onServiceStarted: () -> Unit,
     viewModel: SettingsViewModel
 ) {
+    val lifecycleOwner = LocalLifecycleOwner.current
+    var hasSmsPermission by remember { mutableStateOf(PermissionHelper.hasSmsPermission(context)) }
+    var askedSmsOnce by remember { mutableStateOf(false) }
+
+    val smsPermissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        hasSmsPermission = granted
+        if (granted) {
+            viewModel.updateSmsDetection(true)
+            Toast.makeText(context, "Bank SMS permission granted", Toast.LENGTH_SHORT).show()
+        } else {
+            if (askedSmsOnce) {
+                PermissionHelper.openAppDetailsSettings(context)
+            } else {
+                Toast.makeText(context, "Grant SMS permission to detect bank SMS alerts", Toast.LENGTH_SHORT).show()
+            }
+            askedSmsOnce = true
+        }
+    }
+
+    DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) {
+                hasSmsPermission = PermissionHelper.hasSmsPermission(context)
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
+
     ThreeDTactileCard(
         modifier = Modifier.fillMaxWidth(),
         containerColor = MaterialTheme.colorScheme.surface,
@@ -972,14 +1011,34 @@ fun DetectionReliabilitySection(
                 Column(modifier = Modifier.weight(1f)) {
                     Text("Bank SMS Listener", fontWeight = FontWeight.Bold)
                     Text(
-                        "Detect payments from official bank SMS alerts",
+                        when {
+                            settings.smsDetectionEnabled && !hasSmsPermission -> "SMS permission required to read bank alerts"
+                            else -> "Detect payments from official bank SMS alerts"
+                        },
                         style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                        color = if (settings.smsDetectionEnabled && !hasSmsPermission) {
+                            MaterialTheme.colorScheme.error
+                        } else {
+                            MaterialTheme.colorScheme.onSurfaceVariant
+                        }
                     )
+                }
+                if (settings.smsDetectionEnabled && !hasSmsPermission) {
+                    FilledTonalButton(
+                        onClick = { smsPermissionLauncher.launch(Manifest.permission.RECEIVE_SMS) },
+                        modifier = Modifier.padding(end = 8.dp)
+                    ) {
+                        Text("Allow")
+                    }
                 }
                 Switch(
                     checked = settings.smsDetectionEnabled,
-                    onCheckedChange = { viewModel.updateSmsDetection(it) }
+                    onCheckedChange = { enabled ->
+                        viewModel.updateSmsDetection(enabled)
+                        if (enabled && !hasSmsPermission) {
+                            smsPermissionLauncher.launch(Manifest.permission.RECEIVE_SMS)
+                        }
+                    }
                 )
             }
 

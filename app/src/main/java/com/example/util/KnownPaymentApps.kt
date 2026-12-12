@@ -13,13 +13,18 @@ object KnownPaymentApps {
         "com.phonepe.app",
         "com.phonepe.merchant.app",
         "com.phonepe.app.business",
+        "com.phonepe.business",
+        "com.phonepe.merchant",
+        "com.phonepe.app.merchant",
         "com.google.android.apps.nbu.paisa.user",
         "com.google.android.apps.nbu.paisa.merchant",
         "net.one97.paytm",
         "com.paytm.business",
+        "com.paytm.merchant",
         "in.org.npci.upiapp",
         "in.org.npci.bhim.aadhaarpay",
         "in.bharatpe.merchant",
+        "in.bharatpe.merchant.app",
         "in.bharatpe.app",
         "com.super.money",
         "com.super.merchant",
@@ -27,6 +32,7 @@ object KnownPaymentApps {
         "com.pinelabs.merchant",
         "com.mswipe.merchant",
         "com.razorpay.payments.app",
+        "com.razorpay.merchant",
         "com.cashfree.merchant",
         "com.payu.india",
         // Bank-Specific BHIM UPI Apps
@@ -114,17 +120,24 @@ object KnownPaymentApps {
         // Merchant & Business UPI Apps
         "com.phonepe.merchant.app" to "PhonePe Business",
         "com.phonepe.app.business" to "PhonePe Business",
+        "com.phonepe.business" to "PhonePe Business",
+        "com.phonepe.merchant" to "PhonePe Business",
+        "com.phonepe.app.merchant" to "PhonePe Business",
         "com.paytm.business" to "Paytm for Business",
+        "com.paytm.merchant" to "Paytm for Business",
         "com.google.android.apps.nbu.paisa.merchant" to "Google Pay for Business",
         "in.bharatpe.merchant" to "BharatPe",
+        "in.bharatpe.merchant.app" to "BharatPe",
         "in.bharatpe.app" to "BharatPe",
         "com.pinelabs.merchant" to "Pine Labs",
         "com.mswipe.merchant" to "Mswipe",
         "com.airtel.bank.merchant" to "Airtel Merchant",
         "com.payu.india" to "PayU",
         "com.cashfree.merchant" to "Cashfree",
+        "com.razorpay.merchant" to "Razorpay",
         "com.super.merchant" to "Super.money Merchant",
         "com.cred.merchant" to "CRED Merchant",
+        "in.amazon.mShop.android.business" to "Amazon Pay Business",
         "com.whatsapp.w4b" to "WhatsApp Business",
 
         // Major Private Banks
@@ -156,6 +169,7 @@ object KnownPaymentApps {
 
         // Public Sector Banks
         "com.sbi.SBIFreedomPlus" to "YONO SBI",
+        "com.sbi.lotusintouch" to "YONO SBI",
         "com.moneytransfer.yono" to "SBI YONO Lite",
         "com.canarabank.ai1" to "Canara Bank",
         "com.bankofbaroda.mconnect" to "BOB World",
@@ -181,10 +195,11 @@ object KnownPaymentApps {
     )
 
     private val BANK_PACKAGE_KEYWORDS = listOf(
+        "phonepe", "paytm", "gpay", "bharatpe", "razorpay", "cashfree", "pinelabs", "mswipe",
         "bhim", "kotak", "bank", "upi", "npci", "mobilebanking", "mbanking",
-        "sbi", "hdfc", "icici", "axis", "pnb", "canara", "unionbank", "indianbank",
-        "idfc", "indusind", "yesbank", "rblbank", "federalbank", "aubank",
-        "equitas", "ujjivan", "suryoday", "ippb", "nsdl"
+        "sbi", "yono", "lotusintouch", "hdfc", "payzapp", "icici", "imobile", "axis", "pnb",
+        "canara", "unionbank", "indianbank", "idfc", "indusind", "yesbank", "rblbank",
+        "federalbank", "aubank", "equitas", "ujjivan", "suryoday", "ippb", "nsdl"
     )
 
     private val EXCLUDED_SPAM_PACKAGE_KEYWORDS = listOf(
@@ -196,7 +211,7 @@ object KnownPaymentApps {
     )
 
     private val STRICT_CREDIT_GATE_REGEX = Regex(
-        """(?i)(?:\b(?:received|credited|sent\s+you|paid\s+you|paid\s+to\s+your|transferred\s+to\s+your|deposited\s+in\s+your|deposited\s+to\s+your|upi\/cr)\b|प्राप्त|मिले|भेजे)"""
+        """(?i)(?:\b(?:received|credited|sent\s+you|paid\s+you|you(?:'ve)?\s+got|paid\s+to\s+your|paid\s+on\s+your|transferred\s+(?:to|into)\s+your|deposited\s+(?:in|to)\s+your|added\s+(?:to|into)\s+your|upi[\/\s]*(?:cr|credit))\b|प्राप्त|मिले|भेजे|जमा\s+(?:हुए|हुआ|किए))"""
     )
 
     fun shouldProcessNotification(packageName: String, text: String): Boolean {

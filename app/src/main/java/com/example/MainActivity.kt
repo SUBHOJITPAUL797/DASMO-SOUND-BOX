@@ -35,6 +35,7 @@ class MainActivity : ComponentActivity() {
         enableEdgeToEdge()
         
         AppModule.getOrInit(this)
+        com.example.service.BootReceiver.scheduleWatchdog(this)
         val settingsRepo = AppModule.settingsRepository
         
         setContent {

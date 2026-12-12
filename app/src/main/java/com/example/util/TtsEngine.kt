@@ -507,6 +507,7 @@ class TtsEngine(private val context: Context) : TextToSpeech.OnInitListener {
                 }
             })
 
+            val safetyTimeoutMs = (text.length * 140L).coerceIn(5000L, 12000L)
             val speakResult = currentTts.speak(text, TextToSpeech.QUEUE_FLUSH, null, utteranceId)
             if (speakResult == TextToSpeech.ERROR) {
                 Log.e(TAG, "TTS speak returned ERROR code, retrying after reinit")
@@ -529,12 +530,12 @@ class TtsEngine(private val context: Context) : TextToSpeech.OnInitListener {
                         })
                         val retryResult = retryTts.speak(text, TextToSpeech.QUEUE_FLUSH, null, utteranceId)
                         if (retryResult != TextToSpeech.ERROR) {
-                            withTimeoutOrNull(15000L) { completion.await() }
+                            withTimeoutOrNull(safetyTimeoutMs) { completion.await() }
                         }
                     }
                 }
             } else {
-                withTimeoutOrNull(15000L) {
+                withTimeoutOrNull(safetyTimeoutMs) {
                     completion.await()
                 }
             }

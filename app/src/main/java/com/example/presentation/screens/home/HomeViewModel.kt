@@ -102,9 +102,17 @@ class HomeViewModel : ViewModel() {
             )
             val hasSubscriber = (AppModule.paymentEventBus?.events?.subscriptionCount?.value ?: 0) > 0
             if (context != null && (!SoundBoxForegroundService.isRunning || !hasSubscriber)) {
-                SoundBoxForegroundService.start(context, event)
+                val started = SoundBoxForegroundService.start(context, event)
+                if (!started) {
+                    SoundBoxForegroundService.processPaymentEvent(context, event)
+                }
             } else {
-                AppModule.paymentEventBus?.emit(event)
+                val bus = AppModule.paymentEventBus
+                if (bus != null) {
+                    bus.emit(event)
+                } else if (context != null) {
+                    SoundBoxForegroundService.processPaymentEvent(context, event)
+                }
             }
         }
     }

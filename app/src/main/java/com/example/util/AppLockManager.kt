@@ -162,7 +162,8 @@ object AppLockManager {
      * Called by background monitor to check foreground app and prompt lock activity if needed.
      */
     suspend fun checkForegroundAndLock(context: Context) {
-        val settings = AppModule.settingsRepository?.getSettings()?.firstOrNull() ?: return
+        val repo = AppModule.settingsRepository ?: return
+        val settings = repo.getLatestSettings() ?: repo.getSettings().firstOrNull() ?: return
         val foreground = getForegroundPackage(context)
         val now = System.currentTimeMillis()
 
