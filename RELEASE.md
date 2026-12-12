@@ -32,34 +32,29 @@
 > The In-App Updater parses the `versionCode`, tag, and changelog headers automatically.
 
 ```markdown
-# 🔊 DASMO Sound Box v1.0.11 — Production Release & Architecture Polish
+# 🔊 DASMO Sound Box v1.0.12 — State Machine Hardening, Watchdog & Payment Parser Reliability
 
 ### 🏷️ Metadata
-- **Version:** `v1.0.11`
-- **versionCode:** `12`
+- **Version:** `v1.0.12`
+- **versionCode:** `13`
 - **Package:** `com.aistudio.soundbox.dsmo`
 - **Channel:** Production (Stable)
 - **Minimum OS:** Android 7.0 (API Level 24)
 - **Target OS:** Android 15 (API Level 36)
-- **Release Date:** November 2026
+- **Release Date:** December 2026
 
 ---
 
 ### 🚀 Highlights & What's New
 
-- **🔐 Robust Security & Multi-Method App Lock:**
-  - Full support for PIN, Pattern, and Password authentication with graceful failover.
-  - Intruder selfie capture on failed unlock attempts via Camera2 without opening UI.
-  - Hardened state transitions to prevent accidental lockouts.
-
-- **🔊 Clean UPI Audio Announcement Pipeline:**
-  - Real-time TTS announcement with customizable prefix, suffix, and language options.
-  - Cross-channel deduplication preventing double-announcements from simultaneous UPI notifications and Bank SMS.
-  - Intelligent chat-style notification parsing (GPay, WhatsApp) to only announce the latest incoming transaction.
-
-- **🔋 Kiosk Battery Protection & UI Polish:**
-  - Battery optimization guide notice with persistent user acknowledgment.
-  - High-contrast merchant kiosk display mode with instant QR generation.
+- **⚡ Explicit UI State Machines:**
+  - Refactored PDF statement export/preview (`AnalyticsScreen`, `HistoryScreen`, `PdfStatementPreviewDialog`), custom message state hydration (`CustomMessageScreen`, `CustomMessageViewModel`), and app lock settings (`AppLockSettingsScreen`) to use explicit, race-free UI states.
+- **💳 PhonePe & UPI Payment Parsing Reliability:**
+  - Updated `PaymentParser`, `KnownPaymentApps`, `PaymentNotificationListener`, and `SmsReceiver` for stronger payment detection accuracy, sender handling, and deduplication.
+- **🛡️ Background Watchdog & Service Resilience:**
+  - Added automatic watchdog scheduling on startup and updated `BootReceiver`, `WatchdogReceiver`, `SoundBoxForegroundService`, and `PermissionHelper` for reliable background uptime.
+- **🧪 Expanded Automated Tests:**
+  - Added `PhonePeAndNotificationReliabilityTest` and expanded `ImplicitStateMachineFixesTest` verifying notification parsing and explicit state transitions.
 
 ---
 
@@ -67,7 +62,7 @@
 
 | File | Type | Target Architecture | Size | Checksum (SHA-256) |
 | :--- | :--- | :--- | :--- | :--- |
-| [`dasmo-soundbox-v1.0.11.apk`](https://github.com/SUBHOJITPAUL797/DASMO-SOUND-BOX/releases/download/v1.0.11/dasmo-soundbox-v1.0.11.apk) | Production APK | Universal (arm64-v8a, armeabi-v7a, x86_64) | 18.26 MB | `68f6c830d0290a870272463af6267d5966c47d023d6f5b993b15d815f10a3108` |
+| [`dasmo-soundbox-v1.0.12.apk`](https://github.com/SUBHOJITPAUL797/DASMO-SOUND-BOX/releases/download/v1.0.12/dasmo-soundbox-v1.0.12.apk) | Production APK | Universal (arm64-v8a, armeabi-v7a, x86_64) | 18.27 MB | `5fd2a4e9e903dbea65eed0ba5a2fca82995c594516fffa09d9f0417a5ed8e608` |
 ```
 
 ### 🛠️ Detailed Changelog
