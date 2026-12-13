@@ -42,8 +42,12 @@ class BootReceiver : BroadcastReceiver() {
             action == Intent.ACTION_MY_PACKAGE_REPLACED ||
             action == "android.intent.action.QUICKBOOT_POWERON") {
             try {
-                PaymentNotificationListener.rebindIfDisconnected(context)
-                SoundBoxForegroundService.start(context)
+                com.example.di.AppModule.getOrInit(context)
+                val settings = com.example.di.AppModule.settingsRepository?.getLatestSettings()
+                if (settings == null || settings.isEnabled || settings.appLockEnabled) {
+                    PaymentNotificationListener.rebindIfDisconnected(context)
+                    SoundBoxForegroundService.start(context)
+                }
                 scheduleWatchdog(context)
             } catch (_: Throwable) {
                 // Prevent boot crash

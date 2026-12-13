@@ -7,10 +7,20 @@ import java.util.Locale
 object PaymentParser {
 
     private val DEBIT_KEYWORDS = listOf(
-        "debited", "deducted", "amount debited", "debited from", "paid from your", "paid from a/c",
-        "transferred from your", "sent from your", "you paid", "you sent", "you have paid", "you have sent",
-        "money sent", "payment sent", "failed", "declined", "reversed", "refund initiated", "purchase of",
-        "bill payment", "dr in", "dr.", "spent on", "withdrawn"
+        "debited", "deducted", "deduct", "deduction", "amount debited", "debited from", "debited by",
+        "debited for", "debited with", "paid from your", "paid from a/c", "sent from your",
+        "transferred from your", "funds transferred from", "amt sent", "amt. sent", "amount sent",
+        "you paid", "you sent", "you have paid", "you have sent", "you spent",
+        "money sent", "payment sent", "payment made", "failed", "declined", "reversed",
+        "refund initiated", "purchase of", "bill payment", "dr in", "dr.", "dr from",
+        "upi/dr", "imps/dr", "neft/dr", "rtgs/dr", "/dr/", "spent on", "spent at",
+        "withdrawn", "cash withdrawal", "atm withdrawal", "atm wdl",
+        "auto-debit", "auto debit", "direct debit", "ecs debit", "nach debit",
+        "debit alert", "debit of", "debit in", "debit from", "debit txn"
+    )
+
+    private val STRONG_DEBIT_REGEX = Regex(
+        """(?i)(?:\b(?:debited|deducted|deduct|deduction|withdrawn|cash\s+withdrawal|atm\s+w(?:dl|ithdrawal)|spent\s+(?:on|at|via|rs\.?|inr|₹)|charged\s+(?:to|on|rs\.?|inr|₹)|you(?:'ve|\s+have)?\s+(?:paid|sent|spent|transferred)|amt\.?\s+sent|amount\s+sent|money\s+sent|payment\s+sent|payment\s+made|(?:paid|sent|transferred)\s+from\s+(?:your|a\/c|acct|bank)|from\s+your\s+(?:a\/c|acct|account)\b.{0,40}?\bto\b|auto[\s-]*debit|direct\s+debit|ecs\s+debit|nach\s+debit|debit\s+(?:of|alert|in|from|by|for|with|txn|transaction|entry|card\s+(?:txn|transaction|purchase|spend|usage))|(?:upi|imps|neft|rtgs)[/\s-]+dr\b|dr\.?\s+(?:in|from|by|of|a\/c|rs\.?|inr|₹)|amt\.?\s+dr|thank\s+you\s+for\s+(?:using|spending))\b|\/dr\/|(?:₹\s*|R[se]\.?\s*|INR\s*)[\d,]+(?:\.\d{1,2})?(?:\/-)?\s+dr\.?\b|(?:कटे|काटे\s*गए|निकाले|डेबिट|भुगतान\s+किया|भेजे\s+गए|खर्च\s+(?:हुए|किए)))"""
     )
 
     private val PAID_AT_DEBIT_REGEX = Regex(
@@ -18,7 +28,7 @@ object PaymentParser {
     )
 
     private val OUTGOING_TRANSFER_REGEX = Regex(
-        """(?i)^\s*(?:paid|sent|transferred)\s+(?:₹|rs\.?|inr)?\s*[\d,]+(?:\.\d{1,2})?\s+to\s+(?!you\b|your\b)"""
+        """(?i)(?:\b(?:paid|sent|transferred)\s+(?:₹\s*|R[se]\.?\s*|INR\s*)?[\d,]+(?:\.\d{1,2})?\s+(?:to\s+(?!you\b|your\b)|from\s+(?:your|hdfc|sbi|icici|axis|kotak|pnb|bob|canara|union|indus|idfc|yes|bank|a\/c|acct))|(?:^|\b(?:phonepe|gpay|google\s+pay|paytm|bhim|bharatpe|amazon\s+pay|cred|upi)[\s:–-]+)(?:paid|sent|transferred)\s+(?:(?:via|using|through)\s+\S+\s+)?(?:₹\s*|R[se]\.?\s*|INR\s*)[\d,]+(?:\.\d{1,2})?(?!\s+(?:to\s+(?:you|your)|into\s+your|on\s+your|in\s+your|at\s+your)\b)|(?:₹\s*|R[se]\.?\s*|INR\s*)[\d,]+(?:\.\d{1,2})?\s+(?:has\s+been\s+)?(?:paid|sent|transferred)\s+to\s+(?!you\b|your\b)|\b(?:payment|transfer)\s+of\s+(?:₹\s*|R[se]\.?\s*|INR\s*)[\d,]+(?:\.\d{1,2})?\s+to\s+(?!you\b|your\b))"""
     )
 
     private val REQUEST_KEYWORDS = listOf(
@@ -48,7 +58,7 @@ object PaymentParser {
     )
 
     private val CREDIT_KEYWORD_REGEX = Regex(
-        """(?i)(?:\b(?:received|credited|added\s+(?:to|into)|sent\s+to\s+your|sent\s+to\s+you|paid\s+to\s+you|paid\s+to\s+your|paid\s+on\s+your|paid\s+at\s+your|transferred\s+(?:to|into)\s+you|transferred\s+(?:to|into)\s+your|money\s+received|amount\s+received|payment\s+received|cr|gained|sent\s+you|paid\s+you|you(?:'ve)?\s+got|loaded\s+with|money\s+in|payment\s+from|received\s+from|received\s+(?:in|into)\s+your|credited\s+(?:to|in|into)|deposited\s+(?:in|to|into)\s+your|has\s+been\s+deposited)\b|प्राप्त|मिले|भेजे|जमा\s+(?:हुए|हुआ|किए))"""
+        """(?i)(?:\b(?:received|credited|added\s+(?:to|into)|sent\s+to\s+your|sent\s+to\s+you|paid\s+to\s+you|paid\s+to\s+your|paid\s+on\s+your|paid\s+at\s+your|transferred\s+(?:to|into)\s+you|transferred\s+(?:to|into)\s+your|money\s+received|amount\s+received|payment\s+received|(?:upi|imps|neft|rtgs)[\/\s-]*cr\b|cr\.?\s+(?:by|to|in|into|of)|gained|sent\s+you|paid\s+you|you(?:'ve)?\s+got|loaded\s+with|money\s+in|payment\s+from|received\s+from|received\s+(?:in|into)\s+your|credited\s+(?:to|in|into)|deposited\s+(?:in|to|into)\s+your|has\s+been\s+deposited)\b|प्राप्त|मिले|भेजे|जमा\s+(?:हुए|हुआ|किए))"""
     )
 
     private val NON_NAME_KEYWORDS = setOf(
@@ -172,6 +182,26 @@ object PaymentParser {
 
     private val WHITESPACE_REGEX = Regex("""\s+""")
 
+    internal fun isExplicitNonCredit(text: String): Boolean {
+        val cleanText = text.replace('\u00A0', ' ')
+            .replace('\u202F', ' ')
+            .replace('\u200B', ' ')
+            .replace('\uFEFF', ' ')
+            .trim()
+        if (cleanText.isBlank()) return false
+        val normalized = cleanText.lowercase().replace("credit card", "cc_card")
+        if (REQUEST_KEYWORDS.any { normalized.contains(it) }) return true
+        if (PROMO_LOAN_EXCLUDE_REGEX.containsMatchIn(cleanText) || STANDALONE_DEPOSIT_NOUN_REGEX.containsMatchIn(cleanText)) return true
+        if (normalized.contains("cc_card") && !normalized.contains("credited to")) return true
+        if (STRONG_DEBIT_REGEX.containsMatchIn(cleanText) ||
+            PAID_AT_DEBIT_REGEX.containsMatchIn(cleanText) ||
+            OUTGOING_TRANSFER_REGEX.containsMatchIn(cleanText) ||
+            DEBIT_KEYWORDS.any { normalized.contains(it) }
+        ) return true
+        if (BALANCE_ONLY_REGEX.containsMatchIn(cleanText) && !CREDIT_KEYWORD_REGEX.containsMatchIn(cleanText)) return true
+        return false
+    }
+
     fun parse(text: String, fallbackTitle: String? = null, packageName: String? = null): ParseResult {
         val cleanText = text.replace('\u00A0', ' ')
             .replace('\u202F', ' ')
@@ -206,16 +236,18 @@ object PaymentParser {
         }
 
         val hasDebitKeyword = DEBIT_KEYWORDS.any { normalized.contains(it) } ||
+            STRONG_DEBIT_REGEX.containsMatchIn(cleanText) ||
             PAID_AT_DEBIT_REGEX.containsMatchIn(cleanText) ||
             OUTGOING_TRANSFER_REGEX.containsMatchIn(cleanText)
         val hasCreditKeyword = CREDIT_KEYWORD_REGEX.containsMatchIn(cleanText)
 
-        // 4. Strict debit exclusion
-        if (hasDebitKeyword && !hasCreditKeyword) {
+        // 4. Unconditional debit/deduct exclusion: ANY debit/deduct/outgoing phrasing must ALWAYS reject,
+        // even if the bank SMS also mentions beneficiary "credited" or "Avl Bal Cr" in the same message.
+        if (hasDebitKeyword) {
             return ParseResult(amount = null, isCredit = false, rawText = text)
         }
 
-        // 5. Reject balance-only check alerts (e.g., "Available Balance ₹5,000") when no credit keyword is present
+        // 5. Reject balance-only check alerts (e.g., "Available Balance ₹5,000 Cr") when no credit keyword is present
         if (BALANCE_ONLY_REGEX.containsMatchIn(cleanText) && !hasCreditKeyword) {
             return ParseResult(amount = null, isCredit = false, rawText = text)
         }

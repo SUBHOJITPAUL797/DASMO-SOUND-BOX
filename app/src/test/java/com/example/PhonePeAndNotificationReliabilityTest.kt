@@ -365,4 +365,77 @@ class PhonePeAndNotificationReliabilityTest {
         )
         AppLockManager.relockAll()
     }
+
+    @Test
+    fun `Bank debit deduct DR and beneficiary-credited SMS messages are never misclassified as received`() {
+        val debitSmsSamples = listOf(
+            // Debit SMS that also mentions beneficiary "credited"
+            "Your A/c no. XX1234 is debited for Rs.500.00 on 12-12-26 and a/c no. XX5678 credited",
+            "ICICI Bank Acct XX123 debited for Rs 500.00 on 12-Dec-26; RAHUL credited.",
+            "A/c XX1234 debited by Rs 500.00 and VPA rahul@okaxis credited. Ref 123456789012",
+            // Bank deduct / deduction wording
+            "Rs 500.00 deducted from A/c XX1234 towards UPI txn. Avl Bal Rs 12,000.00 Cr",
+            "INR 500.00 deduct from your A/c XX1234 on 12-12-26",
+            "Deduction of Rs 299.00 from your account XX1234 for subscription",
+            // HDFC / Kotak outgoing transfer SMS without word "debited"
+            "Sent Rs.500.00 From HDFC Bank A/C *1234 To RAHUL SHARMA On 12/12/26 Ref 123456789012",
+            "Sent Rs.500 from Kotak Bank AC X1234 to rahul@okaxis via UPI",
+            "Amt Sent Rs.450.00 from your A/c XX1234 to Priya",
+            // SBI / Axis / BOB / DR formats
+            "Dear UPI user A/C X1234 debited by 500.0 trf to RAHUL Refno 123456789012",
+            "A/c XX1234 DR Rs 500.00 on 12-12-26 to RAHUL",
+            "Rs.500.00 DR from A/c XX1234",
+            "UPI/DR/412345678901/Rahul Rs 500.00",
+            // Auto-debit, card spend, ATM withdrawal, balance-only Cr alert
+            "Auto-debit of Rs 500.00 from A/c XX1234 for Mutual Fund SIP",
+            "Available Balance in A/c XX1234 is Rs 5,000.00 Cr",
+            "Withdrawn Rs 2000 from ATM at MG Road via Card XX1234",
+            "Spent Rs 1,200 on Debit Card XX1234 at Amazon",
+            "Debit Card Txn of Rs 500 at Amazon",
+            "Thank you for spending Rs. 750.00 on your HDFC Bank Card XX1234",
+            // Hindi deduct alerts
+            "आपके खाते से ₹500 काटे गए हैं",
+            "आपके खाते से ₹500 डेबिट हुए",
+            "राहुल को ₹500 भुगतान किया"
+        )
+
+        for (sms in debitSmsSamples) {
+            val res = PaymentParser.parse(sms, packageName = "com.android.messaging")
+            assertFalse("Debit/balance SMS must NEVER be treated as received credit: $sms", res.isCredit)
+            assertNull("Amount must be null for debit/balance SMS: $sms", res.amount)
+        }
+    }
+
+    @Test
+    fun `Outgoing PhonePe GPay Paytm notifications with prepended title or without recipient stay blocked`() {
+        val outgoingNotifications = listOf(
+            "com.phonepe.app" to "PhonePe Paid ₹500 to Rahul",
+            "com.phonepe.app" to "PhonePe Paid ₹500 for Jio Recharge",
+            "com.phonepe.app" to "Paid via PhonePe ₹500",
+            "com.google.android.apps.nbu.paisa.user" to "Google Pay Sent ₹250 to Priya",
+            "net.one97.paytm" to "Paytm ₹500 paid to Swiggy",
+            "in.org.npci.upiapp" to "BHIM Payment of Rs. 350.00 to Zomato successful"
+        )
+
+        for ((pkg, text) in outgoingNotifications) {
+            val res = PaymentParser.parse(text, packageName = pkg)
+            assertFalse("Outgoing UPI notification must never trigger credit: $text", res.isCredit)
+            assertNull(res.amount)
+        }
+    }
+
+    @Test
+    fun `Notification listener does not fall back to historical InboxStyle credit line when primary headline is a debit`() {
+        val sbn = makeSbn(packageName = "com.phonepe.app", id = 88, whenMs = 300_000L) {
+            putString(Notification.EXTRA_TITLE, "PhonePe")
+            putString(Notification.EXTRA_TEXT, "Paid ₹500 to Rahul Sharma")
+            putCharSequenceArray(
+                Notification.EXTRA_TEXT_LINES,
+                arrayOf("Received ₹100 from Mohan", "Paid ₹500 to Rahul Sharma")
+            )
+        }
+
+        val eval = listenerService.evaluateStatusBarNotification(sbn, "com.phonepe.app", AppSettings(), nowMs = 300_000L)
+        assertEquals(NotificationEvaluationResult.IgnoredNotCreditPayment, eval)
+    }
 }

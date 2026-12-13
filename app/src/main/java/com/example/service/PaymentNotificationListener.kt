@@ -386,6 +386,8 @@ class PaymentNotificationListener : NotificationListenerService() {
 
             if (primaryParse != null && primaryParse.amount != null && primaryParse.isCredit) {
                 Pair(primaryParse, primaryText)
+            } else if (primaryText.isNotBlank() && PaymentParser.isExplicitNonCredit(primaryText)) {
+                Pair(com.example.domain.model.ParseResult(amount = null, isCredit = false, rawText = primaryText), primaryText)
             } else {
                 // Stage B: Scan InboxStyle EXTRA_TEXT_LINES individually (newest/unseen lines first)
                 var lineMatch: Pair<com.example.domain.model.ParseResult, String>? = null
