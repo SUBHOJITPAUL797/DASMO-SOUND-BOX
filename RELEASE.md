@@ -32,11 +32,11 @@
 > The In-App Updater parses the `versionCode`, tag, and changelog headers automatically.
 
 ```markdown
-# 🔊 DASMO Sound Box v1.0.12 — State Machine Hardening, Watchdog & Payment Parser Reliability
+# 🔊 DASMO Sound Box v1.0.13 — Automated Verified Release
 
 ### 🏷️ Metadata
-- **Version:** `v1.0.12`
-- **versionCode:** `13`
+- **Version:** `v1.0.13`
+- **versionCode:** `14`
 - **Package:** `com.aistudio.soundbox.dsmo`
 - **Channel:** Production (Stable)
 - **Minimum OS:** Android 7.0 (API Level 24)
@@ -45,16 +45,15 @@
 
 ---
 
-### 🚀 Highlights & What's New
+### 🚀 Changes in This Release
 
-- **⚡ Explicit UI State Machines:**
-  - Refactored PDF statement export/preview (`AnalyticsScreen`, `HistoryScreen`, `PdfStatementPreviewDialog`), custom message state hydration (`CustomMessageScreen`, `CustomMessageViewModel`), and app lock settings (`AppLockSettingsScreen`) to use explicit, race-free UI states.
-- **💳 PhonePe & UPI Payment Parsing Reliability:**
-  - Updated `PaymentParser`, `KnownPaymentApps`, `PaymentNotificationListener`, and `SmsReceiver` for stronger payment detection accuracy, sender handling, and deduplication.
-- **🛡️ Background Watchdog & Service Resilience:**
-  - Added automatic watchdog scheduling on startup and updated `BootReceiver`, `WatchdogReceiver`, `SoundBoxForegroundService`, and `PermissionHelper` for reliable background uptime.
-- **🧪 Expanded Automated Tests:**
-  - Added `PhonePeAndNotificationReliabilityTest` and expanded `ImplicitStateMachineFixesTest` verifying notification parsing and explicit state transitions.
+- fix(payment): enhance debit parsing accuracy and clean up permissions (`282b030`)
+
+---
+
+### ✅ CI/CD Test & Security Audit
+- Passed unit & Robolectric test suite (`:app:testDebugUnitTest`).
+- Passed release lint gate (`lintVitalRelease`) and release signature verification (`apksigner verify`).
 
 ---
 
@@ -62,7 +61,7 @@
 
 | File | Type | Target Architecture | Size | Checksum (SHA-256) |
 | :--- | :--- | :--- | :--- | :--- |
-| [`dasmo-soundbox-v1.0.12.apk`](https://github.com/SUBHOJITPAUL797/DASMO-SOUND-BOX/releases/download/v1.0.12/dasmo-soundbox-v1.0.12.apk) | Production APK | Universal (arm64-v8a, armeabi-v7a, x86_64) | 18.27 MB | `5fd2a4e9e903dbea65eed0ba5a2fca82995c594516fffa09d9f0417a5ed8e608` |
+| [`dasmo-soundbox-v1.0.13.apk`](https://github.com/SUBHOJITPAUL797/DASMO-SOUND-BOX/releases/download/v1.0.13/dasmo-soundbox-v1.0.13.apk) | Production APK | Universal (arm64-v8a, armeabi-v7a, x86_64) | 18.27 MB (19,160,642 bytes) | `6420e296f8b1bae0799bf6a15b3723ad32fd75b236c3a74b7954050546ddf5fa` |
 ```
 
 ### 🛠️ Detailed Changelog
@@ -85,12 +84,12 @@
 
 ---
 
-## 🚀 Current Production Release: v1.0.3
+## 🚀 Current Production Release: v1.0.13
 
 ### Version Summary
-- **Tag:** `v1.0.3`
-- **Version Code:** `4`
-- **Version Name:** `1.0.3`
+- **Tag:** `v1.0.13`
+- **Version Code:** `14`
+- **Version Name:** `1.0.13`
 - **Status:** General Availability (GA)
 - **Repository:** `SUBHOJITPAUL797/DASMO-SOUND-BOX`
 
