@@ -37,5 +37,7 @@ data class AppSettings(
     val appLockPassword: String = "",
     val lockedAppPackages: Set<String> = emptySet(),
     val intruderSelfieEnabled: Boolean = true,
-    val hasSeenKioskBatteryNotice: Boolean = false
+    val hasSeenKioskBatteryNotice: Boolean = false,
+    val voiceEffectMode: String = "WARM_HUMAN",
+    val ttsEnginePackage: String = ""
 )

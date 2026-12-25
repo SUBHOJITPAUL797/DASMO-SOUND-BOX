@@ -1,0 +1,310 @@
+{
+  "entities": {
+    "UserAccount": {
+      "title": "User Account & Device Record",
+      "description": "Tracks authenticated users, device metadata, access status, and future per-user feature locks.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "description": "Firebase Auth UID matching the document ID."
+        },
+        "email": {
+          "type": "string",
+          "description": "Verified Google account email address."
+        },
+        "displayName": {
+          "type": "string",
+          "description": "User display name from Google account."
+        },
+        "photoUrl": {
+          "type": "string",
+          "description": "Optional Google profile photo URL."
+        },
+        "deviceManufacturer": {
+          "type": "string",
+          "description": "Android Build.MANUFACTURER."
+        },
+        "deviceModel": {
+          "type": "string",
+          "description": "Android Build.MODEL."
+        },
+        "deviceBrand": {
+          "type": "string",
+          "description": "Android Build.BRAND."
+        },
+        "androidVersion": {
+          "type": "string",
+          "description": "Android OS release version string."
+        },
+        "sdkInt": {
+          "type": "integer",
+          "description": "Android API level integer."
+        },
+        "appVersionName": {
+          "type": "string",
+          "description": "Installed app version name."
+        },
+        "appVersionCode": {
+          "type": "integer",
+          "description": "Installed app version code."
+        },
+        "locale": {
+          "type": "string",
+          "description": "Device default locale tag."
+        },
+        "shopName": {
+          "type": "string",
+          "description": "Optional merchant shop name configured locally."
+        },
+        "accessStatus": {
+          "type": "string",
+          "enum": ["ACTIVE", "BLOCKED"],
+          "description": "Admin-controlled account status."
+        },
+        "blockedReason": {
+          "type": "string",
+          "description": "Optional internal note written only by admin."
+        },
+        "role": {
+          "type": "string",
+          "enum": ["USER", "ADMIN"],
+          "description": "Account role; regular users cannot assign ADMIN."
+        },
+        "lockedFeatures": {
+          "type": "array",
+          "description": "Bounded list of feature keys locked for this specific user (admin-only write)."
+        },
+        "loginCount": {
+          "type": "integer",
+          "description": "Cumulative login/open counter."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Initial account registration timestamp (FieldValue.serverTimestamp())."
+        },
+        "lastSeenAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Most recent app activity timestamp (FieldValue.serverTimestamp())."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Last record modification timestamp (FieldValue.serverTimestamp())."
+        }
+      },
+      "required": [
+        "uid",
+        "email",
+        "displayName",
+        "deviceManufacturer",
+        "deviceModel",
+        "deviceBrand",
+        "androidVersion",
+        "sdkInt",
+        "appVersionName",
+        "appVersionCode",
+        "locale",
+        "accessStatus",
+        "role",
+        "lockedFeatures",
+        "loginCount",
+        "createdAt",
+        "lastSeenAt",
+        "updatedAt"
+      ]
+    },
+    "UserSessionLog": {
+      "title": "User Session Log",
+      "description": "Audit log of each user sign-in or app open with device and version snapshot.",
+      "type": "object",
+      "properties": {
+        "userId": {
+          "type": "string",
+          "description": "Owner Firebase Auth UID."
+        },
+        "email": {
+          "type": "string",
+          "description": "User email at event time."
+        },
+        "deviceSummary": {
+          "type": "string",
+          "description": "Human-readable manufacturer + model summary."
+        },
+        "deviceModel": {
+          "type": "string",
+          "description": "Device model string."
+        },
+        "androidVersion": {
+          "type": "string",
+          "description": "Android OS release version."
+        },
+        "sdkInt": {
+          "type": "integer",
+          "description": "Android API level."
+        },
+        "appVersionName": {
+          "type": "string",
+          "description": "Installed app version name."
+        },
+        "appVersionCode": {
+          "type": "integer",
+          "description": "Installed app version code."
+        },
+        "eventType": {
+          "type": "string",
+          "enum": ["SIGN_IN", "APP_OPEN", "SHARE_APP", "UPDATE_PROMPT_SHOWN"],
+          "description": "Telemetry event classification."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp (FieldValue.serverTimestamp())."
+        }
+      },
+      "required": [
+        "userId",
+        "email",
+        "deviceSummary",
+        "deviceModel",
+        "androidVersion",
+        "sdkInt",
+        "appVersionName",
+        "appVersionCode",
+        "eventType",
+        "createdAt"
+      ]
+    },
+    "AppReleaseConfig": {
+      "title": "App Release & Global Control Config",
+      "description": "Admin-managed release enforcement, discontinued version list, global service toggle, and share link.",
+      "type": "object",
+      "properties": {
+        "latestVersionCode": {
+          "type": "integer",
+          "description": "Latest published versionCode."
+        },
+        "latestVersionName": {
+          "type": "string",
+          "description": "Latest published versionName."
+        },
+        "minSupportedVersionCode": {
+          "type": "integer",
+          "description": "Minimum supported versionCode; older versions are discontinued and blocked."
+        },
+        "forceUpdateEnabled": {
+          "type": "boolean",
+          "description": "Forces update for all clients below latestVersionCode."
+        },
+        "appEnabled": {
+          "type": "boolean",
+          "description": "Global operational switch (false pauses access for non-admin clients)."
+        },
+        "discontinuedVersions": {
+          "type": "array",
+          "description": "Explicitly discontinued versionCode integers (max 50)."
+        },
+        "updateTitle": {
+          "type": "string",
+          "description": "Headline shown on update prompt."
+        },
+        "updateMessage": {
+          "type": "string",
+          "description": "Description shown on update prompt."
+        },
+        "shareUrl": {
+          "type": "string",
+          "description": "Official download/share URL used by Share App UI."
+        },
+        "apkDownloadUrl": {
+          "type": "string",
+          "description": "Direct APK download URL fallback."
+        },
+        "updatedBy": {
+          "type": "string",
+          "description": "Admin email that last modified config."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of last update (FieldValue.serverTimestamp())."
+        }
+      },
+      "required": [
+        "latestVersionCode",
+        "latestVersionName",
+        "minSupportedVersionCode",
+        "forceUpdateEnabled",
+        "appEnabled",
+        "discontinuedVersions",
+        "updateTitle",
+        "updateMessage",
+        "shareUrl",
+        "apkDownloadUrl",
+        "updatedBy",
+        "updatedAt"
+      ]
+    },
+    "ShareEvent": {
+      "title": "App Share Event",
+      "description": "Tracks link and direct APK sharing actions across users.",
+      "type": "object",
+      "properties": {
+        "userId": {
+          "type": "string",
+          "description": "Sharing user Firebase Auth UID."
+        },
+        "email": {
+          "type": "string",
+          "description": "Sharing user email."
+        },
+        "shareMethod": {
+          "type": "string",
+          "enum": ["LINK", "APK", "COPY_LINK"],
+          "description": "How the app was shared."
+        },
+        "appVersionName": {
+          "type": "string",
+          "description": "App version shared."
+        },
+        "appVersionCode": {
+          "type": "integer",
+          "description": "App versionCode shared."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp (FieldValue.serverTimestamp())."
+        }
+      },
+      "required": [
+        "userId",
+        "email",
+        "shareMethod",
+        "appVersionName",
+        "appVersionCode",
+        "createdAt"
+      ]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserAccount" },
+      "description": "User registry, device telemetry, access status, and future per-user feature locks."
+    },
+    "/users/{userId}/sessions/{sessionId}": {
+      "schema": { "$ref": "#/entities/UserSessionLog" },
+      "description": "Per-user sign-in and app open audit log."
+    },
+    "/app_config/{configId}": {
+      "schema": { "$ref": "#/entities/AppReleaseConfig" },
+      "description": "Global release control, force-update settings, discontinued version list, and share URL."
+    },
+    "/share_events/{eventId}": {
+      "schema": { "$ref": "#/entities/ShareEvent" },
+      "description": "App share telemetry (link, APK, copy link) visible only to admin."
+    }
+  }
+}

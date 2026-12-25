@@ -5,6 +5,7 @@ import androidx.room.Room
 import com.example.data.database.AppDatabase
 import com.example.data.database.DedupDao
 import com.example.data.database.TransactionDao
+import com.example.data.remote.CloudControlRepository
 import com.example.data.repository.SettingsRepositoryImpl
 import com.example.data.repository.TransactionRepositoryImpl
 import com.example.domain.repository.IntruderRepository
@@ -28,6 +29,7 @@ object AppModule {
     @Volatile var dedupEngine: DedupEngine? = null
     @Volatile var ttsEngine: TtsEngine? = null
     @Volatile var updateManager: AppUpdateManager? = null
+    @Volatile var cloudControlRepository: CloudControlRepository? = null
 
     @Synchronized
     fun getOrInit(context: Context): AppModule {
@@ -65,6 +67,7 @@ object AppModule {
         dedupEngine = DedupEngine(db.dedupDao(), setRepo)
         ttsEngine = TtsEngine(appContext)
         updateManager = AppUpdateManager.getInstance()
+        cloudControlRepository = CloudControlRepository(appContext)
     }
 }
 

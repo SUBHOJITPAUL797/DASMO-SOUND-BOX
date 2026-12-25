@@ -114,7 +114,7 @@ class SoundBoxForegroundService : LifecycleService() {
                 val powerManager = appCtx.getSystemService(Context.POWER_SERVICE) as? PowerManager
                 val wakeLock = powerManager?.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "SoundBox:AnnouncementWakelock")
                 try {
-                    wakeLock?.acquire(15000L) // Keep CPU awake max 15 seconds for audio announcement
+                    wakeLock?.acquire(30000L) // Keep CPU awake max 30 seconds for chime + DSP synthesis + speech
                 } catch (e: Throwable) {
                     Log.w(TAG, "Could not acquire wakelock: ${e.message}")
                 }
@@ -164,18 +164,27 @@ class SoundBoxForegroundService : LifecycleService() {
                     // Coordinate AudioFocus and stream volume BEFORE chime playback
                     val sessionToken = ttsEngine.acquireSessionToken(settings.announcementVolume)
                     try {
+                        var playedChime = false
                         if (settings.chimeEnabled) {
-                            ChimePlayer.play(appCtx, settings.chimeSound, settings.announcementVolume)
+                            playedChime = ChimePlayer.play(appCtx, settings.chimeSound, settings.announcementVolume)
+                            val waitMs = ChimePlayer.getChimeDurationMs(settings.chimeSound)
+                            if (playedChime && waitMs > 0L) {
+                                delay(waitMs)
+                            }
                         }
 
-                        // Suspend until TTS announcement finishes completely (NO overlap)
+                        // Suspend until TTS announcement finishes completely (NO overlap, NO skipped payments)
                         ttsEngine.announceSuspend(
                             text = announcementText,
                             volume = settings.announcementVolume,
                             rate = settings.speechRate,
                             pitch = settings.voicePitch,
                             voiceName = settings.voiceName,
-                            manageSession = false
+                            manageSession = false,
+                            language = settings.language,
+                            voiceEffectMode = settings.voiceEffectMode,
+                            ttsEnginePackage = settings.ttsEnginePackage,
+                            afterChime = playedChime
                         )
                     } finally {
                         ttsEngine.releaseSessionToken(sessionToken)
@@ -225,7 +234,8 @@ class SoundBoxForegroundService : LifecycleService() {
                         language = settings.language,
                         rate = settings.speechRate,
                         pitch = settings.voicePitch,
-                        voiceName = settings.voiceName
+                        voiceName = settings.voiceName,
+                        enginePackage = settings.ttsEnginePackage
                     )
                 }
             } catch (e: Throwable) {

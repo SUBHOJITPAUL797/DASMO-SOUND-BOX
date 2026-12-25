@@ -3,6 +3,7 @@ package com.example.util
 import android.content.Context
 import com.example.data.database.entity.TransactionEntity
 import com.example.di.AppModule
+import kotlinx.coroutines.delay
 
 object AnnouncementHelper {
 
@@ -28,8 +29,13 @@ object AnnouncementHelper {
 
         val sessionToken = tts.acquireSessionToken(settings.announcementVolume)
         try {
+            var playedChime = false
             if (settings.chimeEnabled) {
-                ChimePlayer.play(context, settings.chimeSound, settings.announcementVolume)
+                playedChime = ChimePlayer.play(context, settings.chimeSound, settings.announcementVolume)
+                val waitMs = ChimePlayer.getChimeDurationMs(settings.chimeSound)
+                if (playedChime && waitMs > 0L) {
+                    delay(waitMs)
+                }
             }
 
             tts.announceSuspend(
@@ -38,7 +44,11 @@ object AnnouncementHelper {
                 rate = settings.speechRate,
                 pitch = settings.voicePitch,
                 voiceName = settings.voiceName,
-                manageSession = false
+                manageSession = false,
+                language = settings.language,
+                voiceEffectMode = settings.voiceEffectMode,
+                ttsEnginePackage = settings.ttsEnginePackage,
+                afterChime = playedChime
             )
         } finally {
             tts.releaseSessionToken(sessionToken)
@@ -54,8 +64,13 @@ object AnnouncementHelper {
 
         val sessionToken = tts.acquireSessionToken(settings.announcementVolume)
         try {
+            var playedChime = false
             if (settings.chimeEnabled) {
-                ChimePlayer.play(context, settings.chimeSound, settings.announcementVolume)
+                playedChime = ChimePlayer.play(context, settings.chimeSound, settings.announcementVolume)
+                val waitMs = ChimePlayer.getChimeDurationMs(settings.chimeSound)
+                if (playedChime && waitMs > 0L) {
+                    delay(waitMs)
+                }
             }
 
             tts.announceSuspend(
@@ -64,7 +79,11 @@ object AnnouncementHelper {
                 rate = settings.speechRate,
                 pitch = settings.voicePitch,
                 voiceName = settings.voiceName,
-                manageSession = false
+                manageSession = false,
+                language = settings.language,
+                voiceEffectMode = settings.voiceEffectMode,
+                ttsEnginePackage = settings.ttsEnginePackage,
+                afterChime = playedChime
             )
         } finally {
             tts.releaseSessionToken(sessionToken)

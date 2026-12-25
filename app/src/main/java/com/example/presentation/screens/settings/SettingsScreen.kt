@@ -14,6 +14,7 @@ import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
@@ -62,11 +63,18 @@ fun SettingsScreen(
     viewModel: SettingsViewModel = viewModel(),
     onNavigateToCustomMessage: () -> Unit,
     onNavigateToAppLock: () -> Unit = {},
-    onNavigateToIntruderLogs: () -> Unit = {}
+    onNavigateToIntruderLogs: () -> Unit = {},
+    userEmail: String? = null,
+    userDisplayName: String? = null,
+    onOpenShareSheet: () -> Unit = {},
+    onSignOut: () -> Unit = {},
+    onNavigateToAdminPanel: (() -> Unit)? = null
 ) {
     val settings by viewModel.uiState.collectAsStateWithLifecycle()
     val isSettingsLoaded by viewModel.isSettingsLoaded.collectAsStateWithLifecycle()
     val availableVoices by viewModel.availableVoices.collectAsStateWithLifecycle()
+    val installedEngines by viewModel.installedEngines.collectAsStateWithLifecycle()
+    val languageVoiceStatus by viewModel.languageVoiceStatus.collectAsStateWithLifecycle()
     val isPlayingPreview by viewModel.isPlayingPreview.collectAsStateWithLifecycle()
     val updateState by viewModel.updateState.collectAsStateWithLifecycle()
     val intruderRepo = AppModule.intruderRepository
@@ -104,6 +112,7 @@ fun SettingsScreen(
             if (event == Lifecycle.Event.ON_RESUME) {
                 isIgnoringBattery = PermissionHelper.isIgnoringBatteryOptimizations(context)
                 isServiceRunning = SoundBoxForegroundService.isRunning
+                viewModel.loadAvailableVoices()
             }
         }
         lifecycleOwner.lifecycle.addObserver(observer)
@@ -349,6 +358,8 @@ fun SettingsScreen(
                                     settings = settings,
                                     languages = languages,
                                     availableVoices = availableVoices,
+                                    installedEngines = installedEngines,
+                                    languageVoiceStatus = languageVoiceStatus,
                                     isPlayingPreview = isPlayingPreview,
                                     testSampleText = testSampleText,
                                     onTestSampleTextChange = { testSampleText = it },
@@ -391,6 +402,20 @@ fun SettingsScreen(
                     Spacer(Modifier.height(2.dp))
                 }
             }
+
+            item {
+                AccountAndShareSection(
+                    userEmail = userEmail,
+                    userDisplayName = userDisplayName,
+                    onOpenShareSheet = onOpenShareSheet,
+                    onSignOut = onSignOut,
+                    onNavigateToAdminPanel = onNavigateToAdminPanel
+                )
+            }
+
+            item {
+                DasmoBrandingAndProductsSection()
+            }
         }
     }
 }
@@ -405,6 +430,7 @@ private fun CategoryFilterPill(
 ) {
     Surface(
         modifier = Modifier
+            .heightIn(min = 48.dp)
             .clip(RoundedCornerShape(14.dp))
             .clickable { onClick() }
             .testTag(testTag),
@@ -412,7 +438,7 @@ private fun CategoryFilterPill(
         color = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceVariant
     ) {
         Row(
-            modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+            modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(6.dp)
         ) {

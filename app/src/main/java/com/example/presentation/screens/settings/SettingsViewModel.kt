@@ -5,7 +5,9 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.di.AppModule
 import com.example.domain.model.AppSettings
+import com.example.util.LanguageVoiceStatus
 import com.example.util.TonePreset
+import com.example.util.TtsEngineOption
 import com.example.util.VoiceOption
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -47,6 +49,12 @@ class SettingsViewModel : ViewModel() {
     private val _availableVoices = MutableStateFlow<List<VoiceOption>>(emptyList())
     val availableVoices: StateFlow<List<VoiceOption>> = _availableVoices.asStateFlow()
 
+    private val _installedEngines = MutableStateFlow<List<TtsEngineOption>>(emptyList())
+    val installedEngines: StateFlow<List<TtsEngineOption>> = _installedEngines.asStateFlow()
+
+    private val _languageVoiceStatus = MutableStateFlow(LanguageVoiceStatus.UNKNOWN)
+    val languageVoiceStatus: StateFlow<LanguageVoiceStatus> = _languageVoiceStatus.asStateFlow()
+
     private val _previewState = MutableStateFlow<VoicePreviewState>(VoicePreviewState.Idle)
     val previewState: StateFlow<VoicePreviewState> = _previewState.asStateFlow()
 
@@ -63,18 +71,47 @@ class SettingsViewModel : ViewModel() {
 
     fun loadAvailableVoices() {
         viewModelScope.launch {
+            ttsEngine.awaitInitialization(3500L)
             val lang = uiState.value.language
+            _installedEngines.value = ttsEngine.getInstalledEngines()
             _availableVoices.value = ttsEngine.getAvailableVoices(lang)
+            _languageVoiceStatus.value = ttsEngine.checkLanguageVoiceStatus(lang)
         }
     }
 
     fun updateLanguage(language: String) {
         viewModelScope.launch {
-            settingsRepo.updateSettings { it.copy(language = language) }
+            // Clear previous voiceName so switching languages (e.g., Hindi/English -> Tamil) picks the matching native offline voice
+            settingsRepo.updateSettings { it.copy(language = language, voiceName = "") }
             val locale = Locale.forLanguageTag(language)
             ttsEngine.setLanguage(locale)
             _availableVoices.value = ttsEngine.getAvailableVoices(language)
+            _languageVoiceStatus.value = ttsEngine.checkLanguageVoiceStatus(language)
         }
+    }
+
+    fun updateVoiceEffectMode(modeId: String) {
+        viewModelScope.launch {
+            settingsRepo.updateSettings { it.copy(voiceEffectMode = modeId) }
+            previewVoiceSample(voiceEffectMode = modeId)
+        }
+    }
+
+    fun updateTtsEnginePackage(enginePackage: String) {
+        viewModelScope.launch {
+            settingsRepo.updateSettings { it.copy(ttsEnginePackage = enginePackage, voiceName = "") }
+            ttsEngine.setPreferredEngine(enginePackage)
+            ttsEngine.awaitInitialization(4000L)
+            val lang = uiState.value.language
+            ttsEngine.setLanguage(lang)
+            _installedEngines.value = ttsEngine.getInstalledEngines()
+            _availableVoices.value = ttsEngine.getAvailableVoices(lang)
+            _languageVoiceStatus.value = ttsEngine.checkLanguageVoiceStatus(lang)
+        }
+    }
+
+    fun openInstallVoiceData(context: Context) {
+        ttsEngine.openInstallVoiceData(context)
     }
 
     fun updateSpeechRate(rate: Float) {
@@ -94,7 +131,7 @@ class SettingsViewModel : ViewModel() {
     fun updateVoiceName(voiceName: String) {
         viewModelScope.launch {
             settingsRepo.updateSettings { it.copy(voiceName = voiceName) }
-            ttsEngine.setVoiceByName(voiceName)
+            ttsEngine.setVoiceByName(voiceName, uiState.value.language)
         }
     }
 
@@ -196,7 +233,8 @@ class SettingsViewModel : ViewModel() {
         customText: String? = null,
         rate: Float? = null,
         pitch: Float? = null,
-        voiceName: String? = null
+        voiceName: String? = null,
+        voiceEffectMode: String? = null
     ) {
         previewJob?.cancel()
         val seq = previewSeq.incrementAndGet()
@@ -207,17 +245,25 @@ class SettingsViewModel : ViewModel() {
                 val currentRate = rate ?: settings.speechRate
                 val currentPitch = pitch ?: settings.voicePitch
                 val currentVoice = voiceName ?: settings.voiceName
+                val currentEffect = voiceEffectMode ?: settings.voiceEffectMode
 
-                ttsEngine.applyVoiceSettings(settings.language, currentRate, currentPitch, currentVoice)
+                ttsEngine.applyVoiceSettings(
+                    language = settings.language,
+                    rate = currentRate,
+                    pitch = currentPitch,
+                    voiceName = currentVoice,
+                    enginePackage = settings.ttsEnginePackage
+                )
 
+                val samplePayer = if (settings.language == "ta-IN") "Senthil Kumar" else "Rahul Kumar"
                 val textToSpeak = customText?.takeIf { it.isNotBlank() } ?: ttsEngine.buildAnnouncementText(
-                    amount = 100.0,
+                    amount = 500.0,
                     prefixEnabled = settings.customPrefixEnabled,
                     prefix = settings.customPrefix,
                     suffixEnabled = settings.customSuffixEnabled,
                     suffix = settings.customSuffix,
                     language = settings.language,
-                    payerName = if (settings.announcePayerName) "Rahul Kumar" else null
+                    payerName = if (settings.announcePayerName) samplePayer else null
                 )
 
                 ttsEngine.announceSuspend(
@@ -225,7 +271,10 @@ class SettingsViewModel : ViewModel() {
                     volume = settings.announcementVolume,
                     rate = currentRate,
                     pitch = currentPitch,
-                    voiceName = currentVoice
+                    voiceName = currentVoice,
+                    language = settings.language,
+                    voiceEffectMode = currentEffect,
+                    ttsEnginePackage = settings.ttsEnginePackage
                 )
             } finally {
                 if (previewSeq.get() == seq) {

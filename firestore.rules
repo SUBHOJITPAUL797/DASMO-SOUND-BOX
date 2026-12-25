@@ -1,0 +1,232 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Global safety net: deny everything unless explicitly permitted below
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // --- Hardened Helpers ---
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+    function incoming() { return request.resource.data; }
+    function existing() { return resource.data; }
+    function isSignedIn() { return request.auth != null; }
+    function isOwner(userId) { return isSignedIn() && request.auth.uid == userId; }
+    function isAdmin() {
+      return isSignedIn() &&
+             request.auth.token.email is string &&
+             request.auth.token.email.lower() == 'subhojitpaul26042004@gmail.com' &&
+             request.auth.token.email_verified == true;
+    }
+    function isValidOptionalString(data, key, maxLen) {
+      return !(key in data) || (data[key] is string && data[key].size() <= maxLen);
+    }
+    function isValidTimestamp(value) {
+      return value is timestamp && value <= request.time;
+    }
+
+    // --- Validation Blueprints ---
+    function isValidUserAccount(data) {
+      return data.uid is string && data.uid.size() >= 1 && data.uid.size() <= 128 &&
+             data.email is string && data.email.size() <= 254 &&
+             data.displayName is string && data.displayName.size() <= 120 &&
+             isValidOptionalString(data, 'photoUrl', 500) &&
+             data.deviceManufacturer is string && data.deviceManufacturer.size() <= 80 &&
+             data.deviceModel is string && data.deviceModel.size() <= 120 &&
+             data.deviceBrand is string && data.deviceBrand.size() <= 80 &&
+             data.androidVersion is string && data.androidVersion.size() <= 40 &&
+             data.sdkInt is int && data.sdkInt >= 1 && data.sdkInt <= 100 &&
+             data.appVersionName is string && data.appVersionName.size() <= 40 &&
+             data.appVersionCode is int && data.appVersionCode >= 1 && data.appVersionCode <= 100000 &&
+             data.locale is string && data.locale.size() <= 32 &&
+             isValidOptionalString(data, 'shopName', 120) &&
+             data.accessStatus in ['ACTIVE', 'BLOCKED'] &&
+             isValidOptionalString(data, 'blockedReason', 200) &&
+             data.role in ['USER', 'ADMIN'] &&
+             data.lockedFeatures is list && data.lockedFeatures.size() <= 25 &&
+             (data.lockedFeatures.size() == 0 || data.lockedFeatures[0] is string) &&
+             data.loginCount is int && data.loginCount >= 1 &&
+             isValidTimestamp(data.createdAt) &&
+             isValidTimestamp(data.lastSeenAt) &&
+             isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidUserSessionLog(data) {
+      return data.userId is string && data.userId.size() >= 1 && data.userId.size() <= 128 &&
+             data.email is string && data.email.size() <= 254 &&
+             data.deviceSummary is string && data.deviceSummary.size() <= 160 &&
+             data.deviceModel is string && data.deviceModel.size() <= 120 &&
+             data.androidVersion is string && data.androidVersion.size() <= 40 &&
+             data.sdkInt is int && data.sdkInt >= 1 && data.sdkInt <= 100 &&
+             data.appVersionName is string && data.appVersionName.size() <= 40 &&
+             data.appVersionCode is int && data.appVersionCode >= 1 && data.appVersionCode <= 100000 &&
+             data.eventType in ['SIGN_IN', 'APP_OPEN', 'SHARE_APP', 'UPDATE_PROMPT_SHOWN'] &&
+             isValidTimestamp(data.createdAt);
+    }
+
+    function isValidAppReleaseConfig(data) {
+      return data.latestVersionCode is int && data.latestVersionCode >= 1 && data.latestVersionCode <= 100000 &&
+             data.latestVersionName is string && data.latestVersionName.size() >= 1 && data.latestVersionName.size() <= 40 &&
+             data.minSupportedVersionCode is int && data.minSupportedVersionCode >= 0 && data.minSupportedVersionCode <= 100000 &&
+             data.forceUpdateEnabled is bool &&
+             data.appEnabled is bool &&
+             data.discontinuedVersions is list && data.discontinuedVersions.size() <= 50 &&
+             (data.discontinuedVersions.size() == 0 || data.discontinuedVersions[0] is int) &&
+             data.updateTitle is string && data.updateTitle.size() <= 120 &&
+             data.updateMessage is string && data.updateMessage.size() <= 500 &&
+             data.shareUrl is string && data.shareUrl.size() <= 300 &&
+             data.apkDownloadUrl is string && data.apkDownloadUrl.size() <= 400 &&
+             data.updatedBy is string && data.updatedBy.size() <= 254 &&
+             isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidShareEvent(data) {
+      return data.userId is string && data.userId.size() >= 1 && data.userId.size() <= 128 &&
+             data.email is string && data.email.size() <= 254 &&
+             data.shareMethod in ['LINK', 'APK', 'COPY_LINK'] &&
+             data.appVersionName is string && data.appVersionName.size() <= 40 &&
+             data.appVersionCode is int && data.appVersionCode >= 1 && data.appVersionCode <= 100000 &&
+             isValidTimestamp(data.createdAt);
+    }
+
+    // --- Collection: /users/{userId} ---
+    match /users/{userId} {
+      // Strictly isolate PII: only the account owner or verified admin can read their doc
+      allow get: if (isAdmin() || isOwner(userId)) && isValidId(userId);
+      // Only verified admin can list all users
+      allow list: if isAdmin();
+
+      allow create: if isSignedIn() &&
+                       isValidId(userId) &&
+                       isOwner(userId) &&
+                       isValidUserAccount(incoming()) &&
+                       incoming().uid == request.auth.uid &&
+                       incoming().keys().hasAll([
+                         'uid', 'email', 'displayName',
+                         'deviceManufacturer', 'deviceModel', 'deviceBrand',
+                         'androidVersion', 'sdkInt', 'appVersionName', 'appVersionCode',
+                         'locale', 'accessStatus', 'role', 'lockedFeatures',
+                         'loginCount', 'createdAt', 'lastSeenAt', 'updatedAt'
+                       ]) &&
+                       incoming().keys().hasOnly([
+                         'uid', 'email', 'displayName', 'photoUrl',
+                         'deviceManufacturer', 'deviceModel', 'deviceBrand',
+                         'androidVersion', 'sdkInt', 'appVersionName', 'appVersionCode',
+                         'locale', 'shopName', 'accessStatus', 'blockedReason',
+                         'role', 'lockedFeatures', 'loginCount',
+                         'createdAt', 'lastSeenAt', 'updatedAt'
+                       ]) &&
+                       incoming().accessStatus == 'ACTIVE' &&
+                       incoming().lockedFeatures.size() == 0 &&
+                       (
+                         (isAdmin() && incoming().role in ['USER', 'ADMIN']) ||
+                         (!isAdmin() && incoming().role == 'USER' && !('blockedReason' in incoming()))
+                       );
+
+      allow update: if isSignedIn() &&
+                       isValidId(userId) &&
+                       isValidUserAccount(incoming()) &&
+                       incoming().uid == existing().uid &&
+                       incoming().createdAt == existing().createdAt &&
+                       (
+                         (isAdmin() && incoming().diff(existing()).affectedKeys().hasOnly([
+                           'email', 'displayName', 'photoUrl',
+                           'deviceManufacturer', 'deviceModel', 'deviceBrand',
+                           'androidVersion', 'sdkInt', 'appVersionName', 'appVersionCode',
+                           'locale', 'shopName', 'accessStatus', 'blockedReason',
+                           'role', 'lockedFeatures', 'loginCount', 'lastSeenAt', 'updatedAt'
+                         ])) ||
+                         (isOwner(userId) && incoming().diff(existing()).affectedKeys().hasOnly([
+                           'email', 'displayName', 'photoUrl',
+                           'deviceManufacturer', 'deviceModel', 'deviceBrand',
+                           'androidVersion', 'sdkInt', 'appVersionName', 'appVersionCode',
+                           'locale', 'shopName', 'loginCount', 'lastSeenAt', 'updatedAt'
+                         ]))
+                       );
+
+      allow delete: if isAdmin() && isValidId(userId);
+
+      // --- Subcollection: /users/{userId}/sessions/{sessionId} ---
+      match /sessions/{sessionId} {
+        allow get: if (isAdmin() || isOwner(userId)) && isValidId(userId) && isValidId(sessionId);
+        allow list: if isAdmin() || isOwner(userId);
+
+        allow create: if isSignedIn() &&
+                         isValidId(userId) &&
+                         isValidId(sessionId) &&
+                         isOwner(userId) &&
+                         isValidUserSessionLog(incoming()) &&
+                         incoming().userId == request.auth.uid &&
+                         incoming().keys().hasAll([
+                           'userId', 'email', 'deviceSummary', 'deviceModel',
+                           'androidVersion', 'sdkInt', 'appVersionName',
+                           'appVersionCode', 'eventType', 'createdAt'
+                         ]) &&
+                         incoming().keys().hasOnly([
+                           'userId', 'email', 'deviceSummary', 'deviceModel',
+                           'androidVersion', 'sdkInt', 'appVersionName',
+                           'appVersionCode', 'eventType', 'createdAt'
+                         ]);
+
+        allow update, delete: if isAdmin() && isValidId(userId) && isValidId(sessionId);
+      }
+    }
+
+    // --- Collection: /app_config/{configId} ---
+    match /app_config/{configId} {
+      // Signed-in clients read release config for update enforcement & share link (no PII)
+      allow get: if isSignedIn() && isValidId(configId);
+      allow list: if isAdmin();
+
+      allow create: if isAdmin() &&
+                       isValidId(configId) &&
+                       isValidAppReleaseConfig(incoming()) &&
+                       incoming().keys().hasAll([
+                         'latestVersionCode', 'latestVersionName', 'minSupportedVersionCode',
+                         'forceUpdateEnabled', 'appEnabled', 'discontinuedVersions',
+                         'updateTitle', 'updateMessage', 'shareUrl', 'apkDownloadUrl',
+                         'updatedBy', 'updatedAt'
+                       ]) &&
+                       incoming().keys().hasOnly([
+                         'latestVersionCode', 'latestVersionName', 'minSupportedVersionCode',
+                         'forceUpdateEnabled', 'appEnabled', 'discontinuedVersions',
+                         'updateTitle', 'updateMessage', 'shareUrl', 'apkDownloadUrl',
+                         'updatedBy', 'updatedAt'
+                       ]);
+
+      allow update: if isAdmin() &&
+                       isValidId(configId) &&
+                       isValidAppReleaseConfig(incoming()) &&
+                       incoming().diff(existing()).affectedKeys().hasOnly([
+                         'latestVersionCode', 'latestVersionName', 'minSupportedVersionCode',
+                         'forceUpdateEnabled', 'appEnabled', 'discontinuedVersions',
+                         'updateTitle', 'updateMessage', 'shareUrl', 'apkDownloadUrl',
+                         'updatedBy', 'updatedAt'
+                       ]);
+
+      allow delete: if isAdmin() && isValidId(configId);
+    }
+
+    // --- Collection: /share_events/{eventId} ---
+    match /share_events/{eventId} {
+      allow get: if (isAdmin() || (isSignedIn() && existing().userId == request.auth.uid)) && isValidId(eventId);
+      allow list: if isAdmin() || (isSignedIn() && existing().userId == request.auth.uid);
+
+      allow create: if isSignedIn() &&
+                       isValidId(eventId) &&
+                       isValidShareEvent(incoming()) &&
+                       incoming().userId == request.auth.uid &&
+                       incoming().keys().hasAll([
+                         'userId', 'email', 'shareMethod', 'appVersionName', 'appVersionCode', 'createdAt'
+                       ]) &&
+                       incoming().keys().hasOnly([
+                         'userId', 'email', 'shareMethod', 'appVersionName', 'appVersionCode', 'createdAt'
+                       ]);
+
+      allow update, delete: if isAdmin() && isValidId(eventId);
+    }
+  }
+}

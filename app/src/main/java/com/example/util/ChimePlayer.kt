@@ -135,6 +135,21 @@ object ChimePlayer {
         }
     }
 
+    /**
+     * Returns the approximate playback duration of each chime style so voice speech waits cleanly
+     * and never overlaps or triggers AudioFocus ducking skips on top of the chime.
+     */
+    fun getChimeDurationMs(chimeStyle: String): Long {
+        return when (chimeStyle.uppercase()) {
+            "MUTE" -> 0L
+            "PAYTM_DING_DONG" -> 480L
+            "CASH_BELL" -> 420L
+            "SYNTH_UPBEAT" -> 400L
+            "SYSTEM_DEFAULT" -> 520L
+            else -> 450L
+        }
+    }
+
     suspend fun play(context: Context, chimeStyle: String, volumePercent: Int = 100): Boolean {
         if (chimeStyle.equals("MUTE", ignoreCase = true)) {
             lastPlaybackStreamId = 0

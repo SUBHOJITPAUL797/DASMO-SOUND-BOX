@@ -22,4 +22,4 @@ my-upload-key.jks
 *.apk
 *.idsig
 .agents/
-
+*-debug.log

@@ -37,7 +37,9 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowForward
+import androidx.compose.material.icons.automirrored.filled.Logout
 import androidx.compose.material.icons.automirrored.filled.VolumeUp
+import androidx.compose.material.icons.filled.AdminPanelSettings
 import androidx.compose.material.icons.filled.GraphicEq
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.KeyboardArrowUp
@@ -47,9 +49,11 @@ import androidx.compose.material.icons.filled.NotificationsActive
 import androidx.compose.material.icons.filled.Palette
 import androidx.compose.material.icons.filled.Password
 import androidx.compose.material.icons.filled.Pattern
+import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.PhotoCameraFront
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.RecordVoiceOver
+import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.Shield
 import androidx.compose.material.icons.filled.Stop
 import androidx.compose.material.icons.filled.Storefront
@@ -115,8 +119,11 @@ import com.example.ui.theme.SoftPinkContainer
 import com.example.ui.theme.SoftYellowContainer
 import com.example.util.AdminAuthManager
 import com.example.util.ChimePlayer
+import com.example.util.LanguageVoiceStatus
 import com.example.util.PermissionHelper
 import com.example.util.TtsEngine
+import com.example.util.TtsEngineOption
+import com.example.util.VoiceEffectMode
 import com.example.util.VoiceOption
 import com.example.util.update.AppUpdateInfo
 import com.example.util.update.AppUpdateManager
@@ -355,6 +362,8 @@ fun VoiceStudioSection(
     settings: AppSettings,
     languages: List<Pair<String, String>>,
     availableVoices: List<VoiceOption>,
+    installedEngines: List<TtsEngineOption>,
+    languageVoiceStatus: LanguageVoiceStatus,
     isPlayingPreview: Boolean,
     testSampleText: String,
     onTestSampleTextChange: (String) -> Unit,
@@ -363,12 +372,71 @@ fun VoiceStudioSection(
 ) {
     var languageExpanded by remember { mutableStateOf(false) }
     var voiceExpanded by remember { mutableStateOf(false) }
+    var engineExpanded by remember { mutableStateOf(false) }
 
     val currentLangLabel = languages.find { it.first == settings.language }?.second ?: "English (India)"
     val currentVoiceObj = availableVoices.find { it.name == settings.voiceName }
+    val currentEngineObj = installedEngines.find { it.packageName == settings.ttsEnginePackage }
+    val activeEffect = VoiceEffectMode.fromId(settings.voiceEffectMode)
 
     Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        // 1. Language & Voice Engine Card (No loose fields floating outside cards)
+        // 0. Human Voice Feel & Warmth Card
+        ThreeDTactileCard(
+            modifier = Modifier.fillMaxWidth(),
+            containerColor = MaterialTheme.colorScheme.surface,
+            depthColor = BrandIndigo.copy(alpha = 0.25f),
+            borderColor = BrandIndigo.copy(alpha = 0.30f),
+            cornerRadius = 22.dp
+        ) {
+            Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text(
+                    "Voice Feel & Warmth",
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.ExtraBold
+                )
+                Text(
+                    activeEffect.description,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    VoiceEffectMode.entries.forEach { mode ->
+                        val selected = activeEffect == mode
+                        Surface(
+                            modifier = Modifier
+                                .weight(1f)
+                                .clip(RoundedCornerShape(14.dp))
+                                .clickable { viewModel.updateVoiceEffectMode(mode.id) }
+                                .testTag("voice_effect_${mode.id.lowercase()}"),
+                            shape = RoundedCornerShape(14.dp),
+                            color = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceVariant
+                        ) {
+                            Box(
+                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 12.dp),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Text(
+                                    text = when (mode) {
+                                        VoiceEffectMode.WARM_HUMAN -> "Warm Human"
+                                        VoiceEffectMode.NATURAL_PURE -> "Pure Voice"
+                                        VoiceEffectMode.CRISP_CLEAR -> "Crisp Clear"
+                                    },
+                                    style = MaterialTheme.typography.labelMedium,
+                                    fontWeight = FontWeight.Bold,
+                                    color = if (selected) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurfaceVariant,
+                                    maxLines = 1
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        // 1. Language, Engine & Offline Voice Pack Card
         ThreeDTactileCard(
             modifier = Modifier.fillMaxWidth(),
             containerColor = MaterialTheme.colorScheme.surface,
@@ -377,7 +445,7 @@ fun VoiceStudioSection(
         ) {
             Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 Text(
-                    "Language & Voice Engine",
+                    "Language & Indian Speech Engine",
                     style = MaterialTheme.typography.titleSmall,
                     fontWeight = FontWeight.ExtraBold
                 )
@@ -406,9 +474,134 @@ fun VoiceStudioSection(
                                 text = { Text(label, fontWeight = FontWeight.Medium) },
                                 onClick = {
                                     viewModel.updateLanguage(code)
+                                    if (code == "ta-IN") {
+                                        onTestSampleTextChange("Senthil Kumar இடமிருந்து, ஐந்நூறு ரூபாய், பெறப்பட்டது. நன்றி")
+                                    } else if (code == "en-IN") {
+                                        onTestSampleTextChange("Rupees five hundred received from Senthil Kumar. Thank you")
+                                    }
                                     languageExpanded = false
                                 }
                             )
+                        }
+                    }
+                }
+
+                // Live offline voice pack readiness badge & 1-tap installer
+                if (languageVoiceStatus == LanguageVoiceStatus.MISSING_DATA ||
+                    languageVoiceStatus == LanguageVoiceStatus.AVAILABLE_ONLINE_ONLY ||
+                    languageVoiceStatus == LanguageVoiceStatus.NOT_SUPPORTED
+                ) {
+                    Surface(
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = RoundedCornerShape(14.dp),
+                        color = MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.65f)
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(12.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = when (languageVoiceStatus) {
+                                        LanguageVoiceStatus.AVAILABLE_ONLINE_ONLY -> "Online Voice Only"
+                                        LanguageVoiceStatus.MISSING_DATA -> "Offline Voice Pack Needed"
+                                        else -> "Language Not Installed"
+                                    },
+                                    style = MaterialTheme.typography.labelLarge,
+                                    fontWeight = FontWeight.Bold,
+                                    color = MaterialTheme.colorScheme.onErrorContainer
+                                )
+                                Text(
+                                    text = "Download free offline data for $currentLangLabel so speech never skips.",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onErrorContainer.copy(alpha = 0.85f)
+                                )
+                            }
+                            FilledTonalButton(
+                                onClick = { viewModel.openInstallVoiceData(context) },
+                                modifier = Modifier.testTag("install_voice_pack_btn"),
+                                shape = RoundedCornerShape(12.dp)
+                            ) {
+                                Text("Install", fontWeight = FontWeight.Bold)
+                            }
+                        }
+                    }
+                } else if (languageVoiceStatus == LanguageVoiceStatus.READY_OFFLINE) {
+                    Surface(
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = RoundedCornerShape(12.dp),
+                        color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.55f)
+                    ) {
+                        Text(
+                            text = "Offline voice ready for $currentLangLabel • Zero internet needed",
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.Bold,
+                            color = AppSemanticColors.emeraldText,
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)
+                        )
+                    }
+                }
+
+                // Speech Engine selector (Auto prefers Google Speech Services / Hear2Read Indic TTS)
+                if (installedEngines.isNotEmpty()) {
+                    ExposedDropdownMenuBox(
+                        expanded = engineExpanded,
+                        onExpandedChange = { engineExpanded = !engineExpanded }
+                    ) {
+                        OutlinedTextField(
+                            value = currentEngineObj?.label ?: "Auto (Best Indian Engine)",
+                            onValueChange = {},
+                            readOnly = true,
+                            label = { Text("Speech Engine") },
+                            trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(expanded = engineExpanded) },
+                            shape = RoundedCornerShape(14.dp),
+                            modifier = Modifier
+                                .menuAnchor(MenuAnchorType.PrimaryNotEditable)
+                                .fillMaxWidth()
+                        )
+                        ExposedDropdownMenu(
+                            expanded = engineExpanded,
+                            onDismissRequest = { engineExpanded = false }
+                        ) {
+                            DropdownMenuItem(
+                                text = {
+                                    Column {
+                                        Text("Auto (Best Indian Engine)", fontWeight = FontWeight.Bold)
+                                        Text(
+                                            "Prefers Google Speech Services & Hear2Read",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                    }
+                                },
+                                onClick = {
+                                    viewModel.updateTtsEnginePackage("")
+                                    engineExpanded = false
+                                }
+                            )
+                            HorizontalDivider()
+                            installedEngines.forEach { engine ->
+                                DropdownMenuItem(
+                                    text = {
+                                        Column {
+                                            Text(engine.label, fontWeight = FontWeight.SemiBold)
+                                            if (engine.isRecommendedIndian) {
+                                                Text(
+                                                    "Recommended for India / Tamil",
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    color = AppSemanticColors.emeraldText,
+                                                    fontWeight = FontWeight.Bold
+                                                )
+                                            }
+                                        }
+                                    },
+                                    onClick = {
+                                        viewModel.updateTtsEnginePackage(engine.packageName)
+                                        engineExpanded = false
+                                    }
+                                )
+                            }
                         }
                     }
                 }
@@ -420,7 +613,7 @@ fun VoiceStudioSection(
                     ) {
                         OutlinedTextField(
                             value = currentVoiceObj?.displayName
-                                ?: if (settings.voiceName.isNotBlank()) settings.voiceName else "Default System Voice Engine",
+                                ?: if (settings.voiceName.isNotBlank()) settings.voiceName else "Auto Offline Indian Voice",
                             onValueChange = {},
                             readOnly = true,
                             label = { Text("Engine Voice Model") },
@@ -442,7 +635,7 @@ fun VoiceStudioSection(
                             onDismissRequest = { voiceExpanded = false }
                         ) {
                             DropdownMenuItem(
-                                text = { Text("Default System Voice", fontWeight = FontWeight.Bold) },
+                                text = { Text("Auto Offline Indian Voice", fontWeight = FontWeight.Bold) },
                                 onClick = {
                                     viewModel.updateVoiceName("")
                                     voiceExpanded = false
@@ -459,18 +652,16 @@ fun VoiceStudioSection(
                                         ) {
                                             Column(modifier = Modifier.weight(1f)) {
                                                 Text(voice.displayName, fontWeight = FontWeight.SemiBold)
-                                                if (voice.isNetwork) {
-                                                    Text(
-                                                        "Online HD Voice",
-                                                        style = MaterialTheme.typography.labelSmall,
-                                                        color = MaterialTheme.colorScheme.primary,
-                                                        fontWeight = FontWeight.Bold
-                                                    )
-                                                }
+                                                Text(
+                                                    if (voice.isNetwork) "Online Voice (may lag on weak data)" else "Offline • Instant & reliable",
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    color = if (voice.isNetwork) MaterialTheme.colorScheme.error else AppSemanticColors.emeraldText,
+                                                    fontWeight = FontWeight.Bold
+                                                )
                                             }
                                             IconButton(
                                                 onClick = { viewModel.previewVoiceSample(voiceName = voice.name) },
-                                                modifier = Modifier.size(32.dp)
+                                                modifier = Modifier.size(48.dp)
                                             ) {
                                                 Icon(
                                                     Icons.Default.PlayArrow,
@@ -571,7 +762,7 @@ fun VoiceStudioSection(
                                     )
                                     IconButton(
                                         onClick = { viewModel.previewVoiceSample(pitch = preset.pitch, rate = preset.speed) },
-                                        modifier = Modifier.size(30.dp)
+                                        modifier = Modifier.size(48.dp)
                                     ) {
                                         Icon(Icons.Default.PlayArrow, contentDescription = "Play preview", tint = fg)
                                     }
@@ -1245,31 +1436,148 @@ fun SecurityPrivacySection(
             }
         }
 
+        // Admin details are intentionally never exposed to regular users.
+    }
+}
+
+@Composable
+fun AccountAndShareSection(
+    userEmail: String?,
+    userDisplayName: String?,
+    onOpenShareSheet: () -> Unit,
+    onSignOut: () -> Unit,
+    onNavigateToAdminPanel: (() -> Unit)?
+) {
+    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        // Account & Share Card
         ThreeDTactileCard(
             modifier = Modifier.fillMaxWidth(),
             containerColor = MaterialTheme.colorScheme.surface,
             depthColor = MaterialTheme.colorScheme.outline,
             cornerRadius = 22.dp
         ) {
-            Row(
+            Column(
                 modifier = Modifier.padding(16.dp),
-                verticalAlignment = Alignment.CenterVertically
+                verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
-                Icon(Icons.Default.Lock, contentDescription = "Admin Security", tint = MaterialTheme.colorScheme.primary)
-                Spacer(Modifier.width(14.dp))
-                Column {
-                    Text("Authorized Admin Account", fontWeight = FontWeight.Bold)
-                    Text(
-                        AdminAuthManager.ADMIN_EMAIL,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.primary,
-                        fontWeight = FontWeight.Bold
-                    )
-                    Spacer(Modifier.height(2.dp))
-                    Text(
-                        "Cloud & security rules locked to authorized admin.",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(44.dp)
+                            .clip(CircleShape)
+                            .background(MaterialTheme.colorScheme.primaryContainer),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.Person,
+                            contentDescription = "Google account",
+                            tint = MaterialTheme.colorScheme.primary
+                        )
+                    }
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = userDisplayName?.takeIf { it.isNotBlank() } ?: "Google Account",
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.Bold
+                        )
+                        if (!userEmail.isNullOrBlank()) {
+                            Text(
+                                text = userEmail,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    }
+                }
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Button(
+                        onClick = onOpenShareSheet,
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(48.dp)
+                            .testTag("settings_share_app_btn"),
+                        shape = RoundedCornerShape(14.dp)
+                    ) {
+                        Icon(Icons.Default.Share, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text("Share App", fontWeight = FontWeight.Bold)
+                    }
+                    OutlinedButton(
+                        onClick = onSignOut,
+                        modifier = Modifier
+                            .height(48.dp)
+                            .testTag("settings_sign_out_btn"),
+                        shape = RoundedCornerShape(14.dp)
+                    ) {
+                        Icon(Icons.AutoMirrored.Filled.Logout, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text("Sign Out", fontWeight = FontWeight.Bold)
+                    }
+                }
+            }
+        }
+
+        // Stealth Owner-Only Card: rendered strictly when AdminAuthManager verifies the owner account
+        if (onNavigateToAdminPanel != null && AdminAuthManager.isCurrentUserAdmin()) {
+            ThreeDTactileCard(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("settings_admin_console_card"),
+                onClick = onNavigateToAdminPanel,
+                containerColor = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f),
+                depthColor = BrandIndigo.copy(alpha = 0.35f),
+                borderColor = BrandIndigo.copy(alpha = 0.45f),
+                cornerRadius = 22.dp
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(16.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(14.dp),
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(44.dp)
+                                .clip(CircleShape)
+                                .background(BrandIndigo.copy(alpha = 0.16f)),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.AdminPanelSettings,
+                                contentDescription = "Admin Command Center",
+                                tint = AppSemanticColors.indigoText
+                            )
+                        }
+                        Column {
+                            Text(
+                                text = "Admin Command Center",
+                                style = MaterialTheme.typography.titleMedium,
+                                fontWeight = FontWeight.ExtraBold
+                            )
+                            Text(
+                                text = "Users, device logs, blocks & forced updates",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    }
+                    Icon(
+                        Icons.AutoMirrored.Filled.ArrowForward,
+                        contentDescription = null,
+                        tint = AppSemanticColors.indigoText
                     )
                 }
             }

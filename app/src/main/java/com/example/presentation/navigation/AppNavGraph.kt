@@ -10,11 +10,9 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ReceiptLong
 import androidx.compose.material.icons.automirrored.filled.TrendingUp
@@ -47,6 +45,8 @@ import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
+import com.example.di.AppModule
+import com.example.presentation.screens.admin.AdminDashboardScreen
 import com.example.presentation.screens.analytics.AnalyticsScreen
 import com.example.presentation.screens.applock.AppLockSettingsScreen
 import com.example.presentation.screens.applock.IntruderLogsScreen
@@ -56,6 +56,7 @@ import com.example.presentation.screens.home.HomeScreen
 import com.example.presentation.screens.kiosk.KioskScreen
 import com.example.presentation.screens.ledger.LedgerScreen
 import com.example.presentation.screens.settings.SettingsScreen
+import com.example.util.AdminAuthManager
 
 object Routes {
     const val HOME = "home"
@@ -67,6 +68,7 @@ object Routes {
     const val KIOSK = "kiosk"
     const val APP_LOCK_SETTINGS = "app_lock_settings"
     const val INTRUDER_LOGS = "intruder_logs"
+    const val ADMIN_PANEL = "owner_console_v1"
 }
 
 private data class NavTabItem(
@@ -77,10 +79,16 @@ private data class NavTabItem(
 )
 
 @Composable
-fun AppNavGraph() {
+fun AppNavGraph(
+    userEmail: String? = null,
+    userDisplayName: String? = null,
+    onOpenShareSheet: () -> Unit = {},
+    onSignOut: () -> Unit = {}
+) {
     val navController = rememberNavController()
     val navBackStackEntry by navController.currentBackStackEntryAsState()
     val currentDestination = navBackStackEntry?.destination
+    val isAdmin = AdminAuthManager.isCurrentUserAdmin()
 
     val items = listOf(
         NavTabItem(Routes.HOME, "Home", Icons.Filled.Home, Icons.Outlined.Home),
@@ -185,7 +193,8 @@ fun AppNavGraph() {
                     onNavigateToKiosk = { navController.navigate(Routes.KIOSK) },
                     onNavigateToAnalytics = { navigateToTab(Routes.ANALYTICS) },
                     onNavigateToAppLock = { navController.navigate(Routes.APP_LOCK_SETTINGS) },
-                    onNavigateToIntruderLogs = { navController.navigate(Routes.INTRUDER_LOGS) }
+                    onNavigateToIntruderLogs = { navController.navigate(Routes.INTRUDER_LOGS) },
+                    onOpenShareSheet = onOpenShareSheet
                 )
             }
             composable(Routes.HISTORY) {
@@ -201,7 +210,18 @@ fun AppNavGraph() {
                 SettingsScreen(
                     onNavigateToCustomMessage = { navController.navigate(Routes.CUSTOM_MESSAGE) },
                     onNavigateToAppLock = { navController.navigate(Routes.APP_LOCK_SETTINGS) },
-                    onNavigateToIntruderLogs = { navController.navigate(Routes.INTRUDER_LOGS) }
+                    onNavigateToIntruderLogs = { navController.navigate(Routes.INTRUDER_LOGS) },
+                    userEmail = userEmail,
+                    userDisplayName = userDisplayName,
+                    onOpenShareSheet = onOpenShareSheet,
+                    onSignOut = onSignOut,
+                    onNavigateToAdminPanel = if (isAdmin) {
+                        {
+                            if (AdminAuthManager.isCurrentUserAdmin()) {
+                                navController.navigate(Routes.ADMIN_PANEL)
+                            }
+                        }
+                    } else null
                 )
             }
             composable(
@@ -240,6 +260,21 @@ fun AppNavGraph() {
                 IntruderLogsScreen(
                     onBack = { navController.popBackStack() }
                 )
+            }
+            if (isAdmin) {
+                composable(
+                    route = Routes.ADMIN_PANEL,
+                    enterTransition = { slideInHorizontally(tween(240)) { it / 4 } + fadeIn(tween(220)) },
+                    popExitTransition = { slideOutHorizontally(tween(220)) { it / 4 } + fadeOut(tween(180)) }
+                ) {
+                    val repo = AppModule.cloudControlRepository
+                    if (repo != null && AdminAuthManager.isCurrentUserAdmin()) {
+                        AdminDashboardScreen(
+                            repository = repo,
+                            onBack = { navController.popBackStack() }
+                        )
+                    }
+                }
             }
         }
     }

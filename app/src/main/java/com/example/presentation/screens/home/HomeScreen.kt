@@ -60,6 +60,7 @@ import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.QrCode2
 import androidx.compose.material.icons.filled.Replay
 import androidx.compose.material.icons.filled.SecurityUpdateWarning
+import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.Shield
 import androidx.compose.material.icons.filled.Terminal
 import androidx.compose.material.icons.filled.Verified
@@ -186,7 +187,8 @@ fun HomeScreen(
     onNavigateToKiosk: () -> Unit = {},
     onNavigateToAnalytics: () -> Unit = {},
     onNavigateToAppLock: () -> Unit = {},
-    onNavigateToIntruderLogs: () -> Unit = {}
+    onNavigateToIntruderLogs: () -> Unit = {},
+    onOpenShareSheet: () -> Unit = {}
 ) {
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
     val context = LocalContext.current
@@ -314,20 +316,35 @@ fun HomeScreen(
                         }
                     }
 
-                    val isDark = LocalIsDarkTheme.current
-                    StatusPillBadge(
-                        text = if (isBtConnected) "BT Speaker" else "Phone Audio",
-                        color = if (isBtConnected) AppSemanticColors.emeraldText else MaterialTheme.colorScheme.onSurfaceVariant,
-                        containerColor = if (isBtConnected) MaterialTheme.colorScheme.secondaryContainer else MaterialTheme.colorScheme.surfaceVariant,
-                        leadingIcon = {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        StatusPillBadge(
+                            text = if (isBtConnected) "BT Speaker" else "Phone Audio",
+                            color = if (isBtConnected) AppSemanticColors.emeraldText else MaterialTheme.colorScheme.onSurfaceVariant,
+                            containerColor = if (isBtConnected) MaterialTheme.colorScheme.secondaryContainer else MaterialTheme.colorScheme.surfaceVariant,
+                            leadingIcon = {
+                                Icon(
+                                    imageVector = if (isBtConnected) Icons.Default.Bluetooth else Icons.Default.BluetoothDisabled,
+                                    contentDescription = null,
+                                    tint = if (isBtConnected) AppSemanticColors.emeraldText else MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.size(14.dp)
+                                )
+                            }
+                        )
+                        IconButton(
+                            onClick = onOpenShareSheet,
+                            modifier = Modifier.testTag("home_header_share_btn")
+                        ) {
                             Icon(
-                                imageVector = if (isBtConnected) Icons.Default.Bluetooth else Icons.Default.BluetoothDisabled,
-                                contentDescription = null,
-                                tint = if (isBtConnected) AppSemanticColors.emeraldText else MaterialTheme.colorScheme.onSurfaceVariant,
-                                modifier = Modifier.size(14.dp)
+                                imageVector = Icons.Default.Share,
+                                contentDescription = "Share App",
+                                tint = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.size(22.dp)
                             )
                         }
-                    )
+                    }
                 }
             }
 
@@ -893,6 +910,59 @@ fun HomeScreen(
                             ) {
                                 Text("₹500 GPay", fontWeight = FontWeight.Bold, color = Color.White)
                             }
+                        }
+                    }
+                }
+            }
+
+            // 8b. Animated 3D Share App Promo Card
+            item {
+                val isDark = LocalIsDarkTheme.current
+                ThreeDTactileCard(
+                    onClick = onOpenShareSheet,
+                    modifier = Modifier.testTag("home_share_promo_card"),
+                    containerColor = if (isDark) Color(0xFF131C31) else Color(0xFFEEF2FF),
+                    depthColor = BrandIndigo.copy(alpha = 0.28f),
+                    borderColor = BrandIndigo.copy(alpha = 0.35f),
+                    cornerRadius = 22.dp,
+                    depthDp = 3.dp
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(14.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        Floating3DObjectBox(bobDistanceDp = 3f, durationMs = 2400) {
+                            Image(
+                                painter = painterResource(R.drawable.img_3d_share_character),
+                                contentDescription = "Share Dasmo SoundBox mascot",
+                                modifier = Modifier
+                                    .size(58.dp)
+                                    .clip(RoundedCornerShape(16.dp)),
+                                contentScale = ContentScale.Crop
+                            )
+                        }
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "Share With Fellow Shops",
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.ExtraBold
+                            )
+                            Text(
+                                text = "Send link or beam the APK file directly in one tap",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                        FilledTonalButton(
+                            onClick = onOpenShareSheet,
+                            shape = RoundedCornerShape(12.dp)
+                        ) {
+                            Icon(Icons.Default.Share, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.width(4.dp))
+                            Text("Share", fontWeight = FontWeight.Bold)
                         }
                     }
                 }
@@ -1474,7 +1544,7 @@ fun ActivityRow(
 
                     IconButton(
                         onClick = onReplay,
-                        modifier = Modifier.size(36.dp)
+                        modifier = Modifier.size(48.dp)
                     ) {
                         Icon(
                             Icons.AutoMirrored.Filled.VolumeUp,

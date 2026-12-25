@@ -1,21 +1,31 @@
 package com.example.util
 
 import android.content.Context
+import android.content.Intent
 import android.media.AudioAttributes
 import android.media.AudioFocusRequest
 import android.media.AudioManager
+import android.media.MediaPlayer
 import android.os.Build
+import android.os.Bundle
 import android.speech.tts.TextToSpeech
 import android.speech.tts.UtteranceProgressListener
 import android.speech.tts.Voice
 import android.util.Log
 import com.example.domain.parser.IndianNumberFormatter
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
+import java.io.File
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 import java.util.UUID
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicReference
@@ -25,6 +35,12 @@ data class VoiceOption(
     val displayName: String,
     val language: String,
     val isNetwork: Boolean
+)
+
+data class TtsEngineOption(
+    val packageName: String,
+    val label: String,
+    val isRecommendedIndian: Boolean
 )
 
 data class TonePreset(
@@ -43,6 +59,14 @@ enum class TtsInitState {
     SHUTDOWN
 }
 
+enum class LanguageVoiceStatus {
+    READY_OFFLINE,
+    AVAILABLE_ONLINE_ONLY,
+    MISSING_DATA,
+    NOT_SUPPORTED,
+    UNKNOWN
+}
+
 class TtsEngine(private val context: Context) : TextToSpeech.OnInitListener {
 
     private var tts: TextToSpeech? = null
@@ -50,14 +74,22 @@ class TtsEngine(private val context: Context) : TextToSpeech.OnInitListener {
     var currentInitState: TtsInitState = TtsInitState.UNINITIALIZED
         private set
     @Volatile private var isInitialized = false
+    @Volatile private var activeEnginePackage: String? = null
+    @Volatile private var desiredEnginePackage: String = ""
+
     private val initLock = Any()
     private val initDeferredRef = AtomicReference<CompletableDeferred<Boolean>>(CompletableDeferred())
 
     private val audioManager = context.getSystemService(AudioManager::class.java)
     private val sessionLock = Any()
+    private val speakMutex = Mutex()
     private val activeSessions = AtomicInteger(0)
     private val sessionGeneration = AtomicInteger(0)
-    private val activeCompletionRef = AtomicReference<CompletableDeferred<Unit>?>(null)
+    private val activeCompletionRef = AtomicReference<CompletableDeferred<Boolean>?>(null)
+    private val activeMediaPlayerRef = AtomicReference<MediaPlayer?>(null)
+    private val pendingUtterances = ConcurrentHashMap<String, CompletableDeferred<Boolean>>()
+    private val pendingCallbacks = ConcurrentHashMap<String, () -> Unit>()
+
     @Volatile private var originalStreamVolume: Int = -1
     private var pendingLanguage: Locale? = null
     private var audioFocusRequest: AudioFocusRequest? = null
@@ -67,12 +99,29 @@ class TtsEngine(private val context: Context) : TextToSpeech.OnInitListener {
     @Volatile private var cachedPitch: Float? = null
     @Volatile private var cachedVoiceName: String? = null
 
+    private val speechAudioAttributes: AudioAttributes by lazy {
+        AudioAttributes.Builder()
+            .setUsage(AudioAttributes.USAGE_MEDIA)
+            .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
+            .build()
+    }
+
     init {
         ensureInitialized()
     }
 
     companion object {
         private const val TAG = "TtsEngine"
+        private const val GOOGLE_TTS_PACKAGE = "com.google.android.tts"
+
+        val PREFERRED_INDIAN_ENGINES = listOf(
+            GOOGLE_TTS_PACKAGE,
+            "org.hear2read.indic",
+            "org.hear2read.TTS.Tamil",
+            "org.hear2read.TTS",
+            "com.samsung.SMT"
+        )
+
         val TONE_PRESETS = listOf(
             TonePreset("DEEP_WARM", "Deep & Warm", "Relaxed bass tone for natural announcement", pitch = 0.75f, speed = 0.95f),
             TonePreset("NATURAL_SOFT", "Soft & Natural", "Gentle human-like vocal profile", pitch = 0.9f, speed = 0.95f),
@@ -87,6 +136,63 @@ class TtsEngine(private val context: Context) : TextToSpeech.OnInitListener {
         isInitialized = (newState == TtsInitState.READY)
     }
 
+    private fun resolveBestEnginePackage(requestedPackage: String): String? {
+        val cleanRequest = requestedPackage.trim()
+        val installed = getInstalledEngines().map { it.packageName }.toSet()
+        if (cleanRequest.isNotEmpty()) {
+            if (installed.isEmpty() || installed.contains(cleanRequest)) {
+                return cleanRequest
+            }
+        }
+        // Auto-pick best installed engine for Indian languages & Tamil
+        for (candidate in PREFERRED_INDIAN_ENGINES) {
+            if (installed.contains(candidate)) {
+                return candidate
+            }
+        }
+        // Check any Hear2Read / Indic / Sherpa / Piper engine variant
+        val indicMatch = installed.firstOrNull { pkg ->
+            val lower = pkg.lowercase(Locale.ROOT)
+            lower.contains("hear2read") || lower.contains("indic") ||
+                lower.contains("sherpa") || lower.contains("piper") || lower.contains("tobesaid")
+        }
+        if (indicMatch != null) return indicMatch
+        return null // Fall back to device default engine
+    }
+
+    fun getInstalledEngines(): List<TtsEngineOption> {
+        return try {
+            val probeTts = tts
+            val rawEngines = probeTts?.engines
+                ?: return emptyList()
+            rawEngines.map { info ->
+                val lower = info.name.lowercase(Locale.ROOT)
+                val recommended = PREFERRED_INDIAN_ENGINES.contains(info.name) ||
+                    lower.contains("hear2read") || lower.contains("indic") ||
+                    lower.contains("sherpa") || lower.contains("piper")
+                TtsEngineOption(
+                    packageName = info.name,
+                    label = info.label?.takeIf { it.isNotBlank() } ?: info.name,
+                    isRecommendedIndian = recommended
+                )
+            }.sortedWith(
+                compareByDescending<TtsEngineOption> { it.packageName == GOOGLE_TTS_PACKAGE }
+                    .thenByDescending { it.isRecommendedIndian }
+                    .thenBy { it.label.lowercase(Locale.ROOT) }
+            )
+        } catch (e: Exception) {
+            Log.w(TAG, "Unable to query TTS engines: ${e.message}")
+            emptyList()
+        }
+    }
+
+    fun setPreferredEngine(enginePackage: String) {
+        val clean = enginePackage.trim()
+        if (clean == desiredEnginePackage && currentInitState == TtsInitState.READY) return
+        desiredEnginePackage = clean
+        reinitialize(clean)
+    }
+
     fun ensureInitialized() {
         synchronized(initLock) {
             if (tts == null && currentInitState != TtsInitState.INITIALIZING) {
@@ -96,20 +202,36 @@ class TtsEngine(private val context: Context) : TextToSpeech.OnInitListener {
                 }
                 setInitStateLocked(TtsInitState.INITIALIZING)
                 try {
-                    tts = TextToSpeech(context.applicationContext, this)
+                    val chosen = resolveBestEnginePackage(desiredEnginePackage)
+                    activeEnginePackage = chosen
+                    tts = if (chosen != null) {
+                        Log.i(TAG, "Initializing TextToSpeech with engine: $chosen")
+                        TextToSpeech(context.applicationContext, this, chosen)
+                    } else {
+                        Log.i(TAG, "Initializing TextToSpeech with system default engine")
+                        TextToSpeech(context.applicationContext, this)
+                    }
                 } catch (e: Exception) {
                     Log.e(TAG, "Error initializing TextToSpeech: ${e.message}")
-                    setInitStateLocked(TtsInitState.FAILED)
-                    initDeferredRef.get().complete(false)
+                    try {
+                        activeEnginePackage = null
+                        tts = TextToSpeech(context.applicationContext, this)
+                    } catch (e2: Exception) {
+                        Log.e(TAG, "Fallback default TTS init failed: ${e2.message}")
+                        setInitStateLocked(TtsInitState.FAILED)
+                        initDeferredRef.get().complete(false)
+                    }
                 }
             }
         }
     }
 
-    fun reinitialize() {
+    fun reinitialize(enginePackage: String = desiredEnginePackage) {
+        desiredEnginePackage = enginePackage.trim()
         synchronized(initLock) {
             try {
                 setInitStateLocked(TtsInitState.UNINITIALIZED)
+                completeAllPending(false)
                 tts?.shutdown()
             } catch (e: Exception) {
                 Log.w(TAG, "Error shutting down previous TTS: ${e.message}")
@@ -122,6 +244,38 @@ class TtsEngine(private val context: Context) : TextToSpeech.OnInitListener {
         }
     }
 
+    private fun attachPermanentProgressListener(instance: TextToSpeech) {
+        instance.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
+            override fun onStart(utteranceId: String?) {}
+
+            override fun onDone(utteranceId: String?) {
+                if (utteranceId == null) return
+                pendingUtterances.remove(utteranceId)?.complete(true)
+                pendingCallbacks.remove(utteranceId)?.invoke()
+            }
+
+            @Deprecated("Deprecated in Java")
+            override fun onError(utteranceId: String?) {
+                if (utteranceId == null) return
+                pendingUtterances.remove(utteranceId)?.complete(false)
+                pendingCallbacks.remove(utteranceId)?.invoke()
+            }
+
+            override fun onError(utteranceId: String?, errorCode: Int) {
+                Log.w(TAG, "TTS utterance $utteranceId error code=$errorCode")
+                if (utteranceId == null) return
+                pendingUtterances.remove(utteranceId)?.complete(false)
+                pendingCallbacks.remove(utteranceId)?.invoke()
+            }
+
+            override fun onStop(utteranceId: String?, interrupted: Boolean) {
+                if (utteranceId == null) return
+                pendingUtterances.remove(utteranceId)?.complete(false)
+                pendingCallbacks.remove(utteranceId)?.invoke()
+            }
+        })
+    }
+
     override fun onInit(status: Int) {
         synchronized(initLock) {
             if (currentInitState == TtsInitState.SHUTDOWN || tts == null) {
@@ -129,28 +283,58 @@ class TtsEngine(private val context: Context) : TextToSpeech.OnInitListener {
                 return
             }
             if (status == TextToSpeech.SUCCESS) {
+                val instance = tts
+                if (instance != null) {
+                    try {
+                        instance.setAudioAttributes(speechAudioAttributes)
+                    } catch (e: Exception) {
+                        Log.w(TAG, "Could not set AudioAttributes on TTS: ${e.message}")
+                    }
+                    attachPermanentProgressListener(instance)
+                }
                 setInitStateLocked(TtsInitState.READY)
+                // If user had default auto-engine and Google TTS is available but we started on something else, switch once
+                if (desiredEnginePackage.isEmpty() && activeEnginePackage == null) {
+                    val betterEngine = resolveBestEnginePackage("")
+                    if (betterEngine != null) {
+                        Log.i(TAG, "Auto-switching to better Indian TTS engine: $betterEngine")
+                        activeEnginePackage = betterEngine
+                        try {
+                            tts?.shutdown()
+                        } catch (_: Exception) {}
+                        tts = null
+                        clearCachedSettings()
+                        setInitStateLocked(TtsInitState.INITIALIZING)
+                        try {
+                            tts = TextToSpeech(context.applicationContext, this, betterEngine)
+                            return
+                        } catch (e: Exception) {
+                            Log.w(TAG, "Auto-switch failed, falling back to default: ${e.message}")
+                            activeEnginePackage = betterEngine // prevent loop
+                            tts = TextToSpeech(context.applicationContext, this)
+                            return
+                        }
+                    }
+                }
                 try {
-                    pendingLanguage?.let { setLanguage(it) } ?: run { setLanguage("en-IN") }
+                    pendingLanguage?.let { setLanguage(it) } ?: setLanguage("en-IN")
                 } catch (e: Exception) {
                     Log.w(TAG, "Error setting language onInit: ${e.message}")
                 }
                 initDeferredRef.get().complete(true)
             } else {
                 setInitStateLocked(TtsInitState.FAILED)
-                Log.e(TAG, "TTS onInit failed with status: $status")
+                Log.e(TAG, "TTS onInit failed with status: $status (engine=$activeEnginePackage)")
                 try {
                     tts?.shutdown()
-                } catch (e: Exception) {
-                    // Ignore cleanup error on failed init
-                }
+                } catch (_: Exception) {}
                 tts = null
                 initDeferredRef.get().complete(false)
             }
         }
     }
 
-    suspend fun awaitInitialization(timeoutMs: Long = 3000L): Boolean {
+    suspend fun awaitInitialization(timeoutMs: Long = 3500L): Boolean {
         ensureInitialized()
         if (currentInitState == TtsInitState.READY) return true
         val deferred = initDeferredRef.get()
@@ -159,13 +343,80 @@ class TtsEngine(private val context: Context) : TextToSpeech.OnInitListener {
         } ?: (currentInitState == TtsInitState.READY)
     }
 
-    fun preWarm(language: String? = null, rate: Float? = null, pitch: Float? = null, voiceName: String? = null) {
-        ensureInitialized()
+    fun preWarm(
+        language: String? = null,
+        rate: Float? = null,
+        pitch: Float? = null,
+        voiceName: String? = null,
+        enginePackage: String? = null
+    ) {
+        if (!enginePackage.isNullOrBlank() && enginePackage != desiredEnginePackage) {
+            setPreferredEngine(enginePackage)
+        } else {
+            ensureInitialized()
+        }
         if (isInitialized) {
             language?.let { setLanguage(it) }
             rate?.let { setSpeechRate(it) }
             pitch?.let { setPitch(it) }
-            if (!voiceName.isNullOrBlank()) setVoiceByName(voiceName)
+            if (!voiceName.isNullOrBlank()) setVoiceByName(voiceName, language)
+        }
+    }
+
+    fun checkLanguageVoiceStatus(languageCode: String): LanguageVoiceStatus {
+        if (!isInitialized) return LanguageVoiceStatus.UNKNOWN
+        val t = tts ?: return LanguageVoiceStatus.UNKNOWN
+        return try {
+            val locale = Locale.forLanguageTag(languageCode)
+            val availability = t.isLanguageAvailable(locale)
+            when (availability) {
+                TextToSpeech.LANG_MISSING_DATA -> LanguageVoiceStatus.MISSING_DATA
+                TextToSpeech.LANG_NOT_SUPPORTED -> LanguageVoiceStatus.NOT_SUPPORTED
+                TextToSpeech.LANG_COUNTRY_VAR_AVAILABLE,
+                TextToSpeech.LANG_COUNTRY_AVAILABLE,
+                TextToSpeech.LANG_AVAILABLE -> {
+                    val voices = t.voices.orEmpty().filter {
+                        it.locale.language.equals(locale.language, ignoreCase = true)
+                    }
+                    when {
+                        voices.any { !it.isNetworkConnectionRequired } -> LanguageVoiceStatus.READY_OFFLINE
+                        voices.isNotEmpty() -> LanguageVoiceStatus.AVAILABLE_ONLINE_ONLY
+                        else -> LanguageVoiceStatus.READY_OFFLINE
+                    }
+                }
+                else -> LanguageVoiceStatus.UNKNOWN
+            }
+        } catch (_: Exception) {
+            LanguageVoiceStatus.UNKNOWN
+        }
+    }
+
+    fun openInstallVoiceData(ctx: Context = context): Boolean {
+        return try {
+            val intent = Intent(TextToSpeech.Engine.ACTION_INSTALL_TTS_DATA).apply {
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                activeEnginePackage?.let { setPackage(it) }
+            }
+            ctx.startActivity(intent)
+            true
+        } catch (_: Exception) {
+            try {
+                val fallback = Intent(TextToSpeech.Engine.ACTION_INSTALL_TTS_DATA).apply {
+                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                }
+                ctx.startActivity(fallback)
+                true
+            } catch (_: Exception) {
+                try {
+                    val settings = Intent("com.android.settings.TTS_SETTINGS").apply {
+                        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                    }
+                    ctx.startActivity(settings)
+                    true
+                } catch (_: Exception) {
+                    false
+                }
+            }
         }
     }
 
@@ -176,19 +427,21 @@ class TtsEngine(private val context: Context) : TextToSpeech.OnInitListener {
 
     fun setLanguage(locale: Locale): Boolean {
         val targetTag = locale.toLanguageTag()
-        if (cachedLanguageTag == targetTag && isInitialized) {
-            return true
-        }
-
         pendingLanguage = locale
         ensureInitialized()
         if (!isInitialized) return false
 
         return try {
             val t = tts ?: return false
+            if (cachedLanguageTag != targetTag) {
+                // Switching languages clears any mismatched cached voice so Tamil never speaks with an English voice!
+                cachedVoiceName = null
+            }
             val res1 = t.setLanguage(locale)
             if (res1 >= TextToSpeech.LANG_AVAILABLE) {
                 cachedLanguageTag = targetTag
+                // Prefer offline local voice for zero network pauses/skips
+                selectBestOfflineVoiceIfUnset(t, locale)
                 return true
             }
 
@@ -196,6 +449,7 @@ class TtsEngine(private val context: Context) : TextToSpeech.OnInitListener {
             val res2 = t.setLanguage(baseLocale)
             if (res2 >= TextToSpeech.LANG_AVAILABLE) {
                 cachedLanguageTag = baseLocale.toLanguageTag()
+                selectBestOfflineVoiceIfUnset(t, baseLocale)
                 return true
             }
 
@@ -205,6 +459,40 @@ class TtsEngine(private val context: Context) : TextToSpeech.OnInitListener {
         } catch (e: Exception) {
             Log.w(TAG, "Failed setLanguage: ${e.message}")
             false
+        }
+    }
+
+    private fun isNeuralLikeVoiceName(name: String): Boolean {
+        val lower = name.lowercase(Locale.ROOT)
+        return lower.contains("neural") || lower.contains("wavenet") ||
+            lower.contains("studio") || lower.contains("natural") ||
+            lower.contains("hd") || lower.contains("-x-")
+    }
+
+    private fun selectBestOfflineVoiceIfUnset(instance: TextToSpeech, targetLocale: Locale) {
+        if (!cachedVoiceName.isNullOrBlank()) return
+        try {
+            val voices = instance.voices.orEmpty()
+            val candidates = voices.filter {
+                it.locale.language.equals(targetLocale.language, ignoreCase = true)
+            }
+            if (candidates.isEmpty()) return
+
+            val targetCountry = targetLocale.country.ifBlank { "IN" }
+            // Strongly prefer local/offline + exact country (IN) + higher quality + neural/natural voice models
+            val best = candidates.sortedWith(
+                compareByDescending<Voice> { it.locale.country.equals(targetCountry, ignoreCase = true) }
+                    .thenByDescending { !it.isNetworkConnectionRequired }
+                    .thenByDescending { isNeuralLikeVoiceName(it.name) }
+                    .thenByDescending { it.quality }
+            ).firstOrNull()
+
+            if (best != null) {
+                instance.voice = best
+                cachedVoiceName = best.name
+            }
+        } catch (e: Exception) {
+            Log.w(TAG, "Could not auto-pick offline voice: ${e.message}")
         }
     }
 
@@ -238,17 +526,31 @@ class TtsEngine(private val context: Context) : TextToSpeech.OnInitListener {
         }
     }
 
-    fun setVoiceByName(voiceName: String): Boolean {
-        if (voiceName.isBlank()) return false
+    fun setVoiceByName(voiceName: String, expectedLanguageCode: String? = null): Boolean {
+        if (voiceName.isBlank()) {
+            cachedVoiceName = null
+            expectedLanguageCode?.let { setLanguage(it) }
+            return false
+        }
         if (cachedVoiceName == voiceName && isInitialized) return true
 
         ensureInitialized()
         if (!isInitialized) return false
         return try {
-            val voices = tts?.voices ?: return false
+            val t = tts ?: return false
+            val voices = t.voices ?: return false
             val matchedVoice = voices.find { it.name.equals(voiceName, ignoreCase = true) }
             if (matchedVoice != null) {
-                tts?.voice = matchedVoice
+                // Guard against applying a mismatched-language voice (e.g., old en-US voice while language is ta-IN)
+                if (!expectedLanguageCode.isNullOrBlank()) {
+                    val targetLang = Locale.forLanguageTag(expectedLanguageCode).language
+                    if (!matchedVoice.locale.language.equals(targetLang, ignoreCase = true)) {
+                        Log.i(TAG, "Skipping mismatched voice '${matchedVoice.name}' for language '$expectedLanguageCode'")
+                        cachedVoiceName = null
+                        return false
+                    }
+                }
+                t.voice = matchedVoice
                 cachedVoiceName = voiceName
                 true
             } else {
@@ -260,13 +562,22 @@ class TtsEngine(private val context: Context) : TextToSpeech.OnInitListener {
         }
     }
 
-    fun applyVoiceSettings(language: String, rate: Float, pitch: Float, voiceName: String = "") {
+    fun applyVoiceSettings(
+        language: String,
+        rate: Float,
+        pitch: Float,
+        voiceName: String = "",
+        enginePackage: String? = null
+    ) {
+        if (enginePackage != null && enginePackage != desiredEnginePackage) {
+            setPreferredEngine(enginePackage)
+        }
         setLanguage(language)
+        if (voiceName.isNotBlank()) {
+            setVoiceByName(voiceName, language)
+        }
         setSpeechRate(rate)
         setPitch(pitch)
-        if (voiceName.isNotBlank()) {
-            setVoiceByName(voiceName)
-        }
     }
 
     fun getAvailableVoices(languageCode: String): List<VoiceOption> {
@@ -278,21 +589,37 @@ class TtsEngine(private val context: Context) : TextToSpeech.OnInitListener {
             val baseLang = targetLocale.language
             val voices = tts?.voices ?: return emptyList()
 
-            for (v in voices) {
-                if (v.locale.language == baseLang) {
-                    val cleanName = v.name
-                        .replace("language", "")
-                        .replace("network", "(Online)")
-                        .replace("local", "(Offline)")
-                        .replace("_", " ")
-                    val option = VoiceOption(
-                        name = v.name,
-                        displayName = cleanName.take(30),
-                        language = v.locale.displayName,
-                        isNetwork = v.isNetworkConnectionRequired
-                    )
-                    result.add(option)
+            val sorted = voices
+                .filter { it.locale.language.equals(baseLang, ignoreCase = true) }
+                .sortedWith(
+                    compareByDescending<Voice> { it.locale.country.equals("IN", ignoreCase = true) }
+                        .thenByDescending { !it.isNetworkConnectionRequired }
+                        .thenByDescending { isNeuralLikeVoiceName(it.name) }
+                        .thenByDescending { it.quality }
+                        .thenBy { it.name }
+                )
+
+            for (v in sorted) {
+                val cleanName = v.name
+                    .replace("language", "")
+                    .replace("network", "")
+                    .replace("local", "")
+                    .replace("_", " ")
+                    .replace(Regex("\\s+"), " ")
+                    .trim()
+                val qualityBadge = when {
+                    isNeuralLikeVoiceName(v.name) -> " • Neural"
+                    v.quality >= Voice.QUALITY_HIGH -> " • HD"
+                    else -> ""
                 }
+                val connectivityBadge = if (v.isNetworkConnectionRequired) " • Online" else " • Offline"
+                val option = VoiceOption(
+                    name = v.name,
+                    displayName = (cleanName.take(22) + qualityBadge + connectivityBadge).trim(),
+                    language = v.locale.displayName,
+                    isNetwork = v.isNetworkConnectionRequired
+                )
+                result.add(option)
             }
         } catch (e: Exception) {
             Log.w(TAG, "Failed getAvailableVoices: ${e.message}")
@@ -312,28 +639,34 @@ class TtsEngine(private val context: Context) : TextToSpeech.OnInitListener {
     ): String {
         val amountWords = IndianNumberFormatter.format(amount, language)
         val timeStr = SimpleDateFormat("hh:mm a", Locale.getDefault()).format(Date())
+        val cleanPayer = IndianSpeechNormalizer.normalizeIndianName(payerName)
 
-        fun processTemplate(template: String): String =
-            template.replace("{amount}", amountWords).replace("{time}", timeStr).replace("{name}", payerName ?: "")
+        fun processTemplate(template: String): String {
+            val replaced = template
+                .replace("{amount}", amountWords)
+                .replace("{time}", timeStr)
+                .replace("{name}", cleanPayer ?: "")
+            return IndianSpeechNormalizer.sanitizeForTts(replaced)
+        }
 
         val coreAnnouncement = when {
-            payerName != null -> when (language) {
-                "hi-IN" -> "$payerName से $amountWords रुपये प्राप्त हुए"
-                "bn-IN" -> "$payerName থেকে $amountWords টাকা পাওয়া গেছে"
-                "mr-IN" -> "$payerName कडून $amountWords रुपये मिळाले"
-                "ta-IN" -> "$payerName இடமிருந்து $amountWords ரூபாய் பெறப்பட்டது"
-                "te-IN" -> "$payerName నుండి $amountWords రూపాయలు పొందబడ్డాయి"
-                "gu-IN" -> "$payerName થી $amountWords રૂપિયા મળ્યા"
-                "kn-IN" -> "$payerName ಇಂದ $amountWords ರೂಪಾಯಿ ಸ್ವೀಕರಿಸಲಾಗಿದೆ"
-                "pa-IN" -> "$payerName ਤੋਂ $amountWords ਰੁਪਏ ਪ੍ਰਾਪਤ ਹੋਏ"
-                "ml-IN" -> "$payerName ൽ നിന്ന് $amountWords രൂപ ലഭിച്ചു"
-                else -> "Rupees $amountWords received from $payerName"
+            cleanPayer != null -> when (language) {
+                "hi-IN" -> "$cleanPayer से, $amountWords रुपये प्राप्त हुए"
+                "bn-IN" -> "$cleanPayer থেকে, $amountWords টাকা পাওয়া গেছে"
+                "mr-IN" -> "$cleanPayer कडून, $amountWords रुपये मिळाले"
+                "ta-IN" -> "$cleanPayer இடமிருந்து, $amountWords ரூபாய், பெறப்பட்டது"
+                "te-IN" -> "$cleanPayer నుండి, $amountWords రూపాయలు పొందబడ్డాయి"
+                "gu-IN" -> "$cleanPayer થી, $amountWords રૂપિયા મળ્યા"
+                "kn-IN" -> "$cleanPayer ಇಂದ, $amountWords ರೂಪಾಯಿ ಸ್ವೀಕರಿಸಲಾಗಿದೆ"
+                "pa-IN" -> "$cleanPayer ਤੋਂ, $amountWords ਰੁਪਏ ਪ੍ਰਾਪਤ ਹੋਏ"
+                "ml-IN" -> "$cleanPayer ൽ നിന്ന്, $amountWords രൂപ ലഭിച്ചു"
+                else -> "Rupees $amountWords received from $cleanPayer"
             }
             else -> when (language) {
                 "hi-IN" -> "$amountWords रुपये प्राप्त हुए"
                 "bn-IN" -> "$amountWords টাকা পাওয়া গেছে"
                 "mr-IN" -> "$amountWords रुपये मिळाले"
-                "ta-IN" -> "$amountWords ரூபாய் பெறப்பட்டது"
+                "ta-IN" -> "$amountWords ரூபாய், பெறப்பட்டது"
                 "te-IN" -> "$amountWords రూపాయలు పొందబడ్డాయి"
                 "gu-IN" -> "$amountWords રૂપિયા મળ્યા"
                 "kn-IN" -> "$amountWords ರೂಪಾಯಿ ಸ್ವೀಕರಿಸಲಾಗಿದೆ"
@@ -345,14 +678,14 @@ class TtsEngine(private val context: Context) : TextToSpeech.OnInitListener {
 
         val englishSuffix = if (bilingualEnabled && language != "en-IN") {
             val engWords = IndianNumberFormatter.format(amount, "en-IN")
-            if (payerName != null) {
-                ". $engWords rupees received from $payerName"
+            if (cleanPayer != null) {
+                ". $engWords rupees received from $cleanPayer"
             } else {
                 ". $engWords rupees received"
             }
         } else ""
 
-        return buildString {
+        val raw = buildString {
             if (prefixEnabled && prefix.isNotBlank()) {
                 append(processTemplate(prefix))
                 append(". ")
@@ -363,14 +696,22 @@ class TtsEngine(private val context: Context) : TextToSpeech.OnInitListener {
             }
             if (suffixEnabled && suffix.isNotBlank()) {
                 append(". ")
-                append(processTemplate(suffix))
+                val hasTemplatePlaceholder = suffix.contains("{amount}") ||
+                    suffix.contains("{time}") || suffix.contains("{name}")
+                val processedSuffix = if (hasTemplatePlaceholder) {
+                    processTemplate(suffix)
+                } else {
+                    IndianSpeechNormalizer.localizeDefaultSuffix(suffix, language)
+                }
+                append(processedSuffix)
             }
         }
+        return IndianSpeechNormalizer.finalizeUtterance(raw)
     }
 
     fun buildDailySummaryText(count: Int, totalAmount: Double, language: String = "hi-IN"): String {
         val amountWords = IndianNumberFormatter.format(totalAmount, language)
-        return when (language) {
+        val raw = when (language) {
             "hi-IN" -> "आज का हिसाब: कुल $count भुगतान प्राप्त हुए। कुल संग्रह $amountWords रुपये है।"
             "bn-IN" -> "আজকের হিসাব: মোট $count টি পেমেন্ট পেয়েছেন। মোট সংগ্রহ $amountWords টাকা।"
             "mr-IN" -> "आजचा हिशोब: एकूण $count पेमेंट मिळाले. एकूण जमा $amountWords रुपये आहे."
@@ -382,18 +723,16 @@ class TtsEngine(private val context: Context) : TextToSpeech.OnInitListener {
             "ml-IN" -> "ഇന്നത്തെ കണക്ക്: ആകെ $count പേയ്‌മെന്റുകൾ ലഭിച്ചു. ആകെ തുക $amountWords രൂപ."
             else -> "Today's summary: Total $count payments received. Total collection is Rupees $amountWords."
         }
+        return IndianSpeechNormalizer.finalizeUtterance(raw)
     }
 
     private fun requestAudioFocus() {
         try {
             audioManager?.let { am ->
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                    val attrs = AudioAttributes.Builder()
-                        .setUsage(AudioAttributes.USAGE_ASSISTANCE_SONIFICATION)
-                        .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
-                        .build()
                     val req = AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN_TRANSIENT_MAY_DUCK)
-                        .setAudioAttributes(attrs)
+                        .setAudioAttributes(speechAudioAttributes)
+                        .setAcceptsDelayedFocusGain(true)
                         .setOnAudioFocusChangeListener { focusChange ->
                             if (focusChange == AudioManager.AUDIOFOCUS_LOSS) {
                                 stop()
@@ -466,86 +805,209 @@ class TtsEngine(private val context: Context) : TextToSpeech.OnInitListener {
         }
     }
 
+    /**
+     * Serialized, non-skipping announcement pipeline:
+     * 1. Waits cleanly behind any currently speaking payment via [speakMutex].
+     * 2. Re-verifies target Indian/Tamil language & offline voice (never reads Tamil with an English voice).
+     * 3. Adds Bluetooth A2DP wake-up buffer when needed so first syllables are never clipped.
+     * 4. For NATURAL_PURE, plays the engine's native neural voice directly with zero processing.
+     *    For WARM_HUMAN / CRISP_CLEAR, applies gentle offline vocal warmth mastering to smooth harsh
+     *    high frequencies and add natural body, with seamless fallback to direct TTS.speak.
+     */
     suspend fun announceSuspend(
         text: String,
         volume: Int,
         rate: Float? = null,
         pitch: Float? = null,
         voiceName: String? = null,
-        manageSession: Boolean = true
+        manageSession: Boolean = true,
+        language: String? = null,
+        voiceEffectMode: String? = null,
+        ttsEnginePackage: String? = null,
+        afterChime: Boolean = false
     ) {
-        ensureInitialized()
-        if (!isInitialized) {
-            awaitInitialization(3000L)
-        }
-        if (!isInitialized) {
-            Log.e(TAG, "Cannot announce: TTS failed to initialize")
-            return
-        }
+        val cleanText = IndianSpeechNormalizer.finalizeUtterance(text)
+        if (cleanText.isBlank()) return
 
-        val sessionToken = if (manageSession) acquireSessionToken(volume) else null
-        val completion = CompletableDeferred<Unit>()
-        activeCompletionRef.set(completion)
-        try {
-            rate?.let { setSpeechRate(it) }
-            pitch?.let { setPitch(it) }
-            voiceName?.let { setVoiceByName(it) }
+        speakMutex.withLock {
+            if (!ttsEnginePackage.isNullOrBlank() && ttsEnginePackage != desiredEnginePackage) {
+                setPreferredEngine(ttsEnginePackage)
+            } else {
+                ensureInitialized()
+            }
+            if (!isInitialized) {
+                awaitInitialization(4000L)
+            }
+            if (!isInitialized) {
+                Log.e(TAG, "Cannot announce: TTS failed to initialize")
+                return@withLock
+            }
 
-            val utteranceId = UUID.randomUUID().toString()
-
-            val currentTts = tts ?: return
-            currentTts.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
-                override fun onStart(id: String?) {}
-                override fun onDone(id: String?) {
-                    if (id == utteranceId) completion.complete(Unit)
+            val sessionToken = if (manageSession) acquireSessionToken(volume) else null
+            try {
+                // Guarantee language matches before speaking so Tamil never falls back to English
+                val effectiveLang = language ?: cachedLanguageTag ?: "en-IN"
+                setLanguage(effectiveLang)
+                if (!voiceName.isNullOrBlank()) {
+                    setVoiceByName(voiceName, effectiveLang)
                 }
-                override fun onError(id: String?) {
-                    if (id == utteranceId) completion.complete(Unit)
-                }
-                override fun onStop(id: String?, interrupted: Boolean) {
-                    if (id == utteranceId) completion.complete(Unit)
-                }
-            })
+                rate?.let { setSpeechRate(it) }
+                pitch?.let { setPitch(it) }
 
-            val safetyTimeoutMs = (text.length * 140L).coerceIn(5000L, 12000L)
-            val speakResult = currentTts.speak(text, TextToSpeech.QUEUE_FLUSH, null, utteranceId)
-            if (speakResult == TextToSpeech.ERROR) {
-                Log.e(TAG, "TTS speak returned ERROR code, retrying after reinit")
-                reinitialize()
-                val reinitSuccess = awaitInitialization(2000L)
-                if (reinitSuccess) {
-                    val retryTts = tts
-                    if (retryTts != null) {
-                        retryTts.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
-                            override fun onStart(id: String?) {}
-                            override fun onDone(id: String?) {
-                                if (id == utteranceId) completion.complete(Unit)
-                            }
-                            override fun onError(id: String?) {
-                                if (id == utteranceId) completion.complete(Unit)
-                            }
-                            override fun onStop(id: String?, interrupted: Boolean) {
-                                if (id == utteranceId) completion.complete(Unit)
-                            }
-                        })
-                        val retryResult = retryTts.speak(text, TextToSpeech.QUEUE_FLUSH, null, utteranceId)
-                        if (retryResult != TextToSpeech.ERROR) {
-                            withTimeoutOrNull(safetyTimeoutMs) { completion.await() }
-                        }
+                // Bluetooth A2DP wake-up priming buffer so first syllable isn't clipped
+                if (!afterChime && BluetoothHelper.isBluetoothAudioConnected(context)) {
+                    delay(180L)
+                }
+
+                val effectMode = VoiceEffectMode.fromId(voiceEffectMode)
+                if (effectMode == VoiceEffectMode.NATURAL_PURE) {
+                    // Pure unmodified neural speech with lowest latency
+                    speakDirectSuspend(cleanText)
+                } else {
+                    val dspSuccess = trySynthesizeAndPlayWithDsp(
+                        text = cleanText,
+                        effectMode = effectMode,
+                        volumePercent = volume
+                    )
+                    if (!dspSuccess) {
+                        // Seamless fallback: direct TTS speak using QUEUE_ADD so nothing gets truncated
+                        speakDirectSuspend(cleanText)
                     }
                 }
-            } else {
-                withTimeoutOrNull(safetyTimeoutMs) {
-                    completion.await()
+            } catch (e: Exception) {
+                Log.e(TAG, "Exception during announceSuspend: ${e.message}", e)
+            } finally {
+                if (sessionToken != null) {
+                    releaseSessionToken(sessionToken)
                 }
             }
-        } catch (e: Exception) {
-            Log.e(TAG, "Exception during announceSuspend: ${e.message}", e)
-        } finally {
-            activeCompletionRef.compareAndSet(completion, null)
-            if (sessionToken != null) {
-                releaseSessionToken(sessionToken)
+        }
+    }
+
+    private suspend fun trySynthesizeAndPlayWithDsp(
+        text: String,
+        effectMode: VoiceEffectMode,
+        volumePercent: Int
+    ): Boolean {
+        val currentTts = tts ?: return false
+        val synthDir = File(context.cacheDir, "tts_synth")
+        if (!synthDir.exists()) synthDir.mkdirs()
+
+        val id = UUID.randomUUID().toString()
+        val rawFile = File(synthDir, "raw_$id.wav")
+        val fxFile = File(synthDir, "fx_$id.wav")
+        val synthDone = CompletableDeferred<Boolean>()
+        pendingUtterances[id] = synthDone
+        activeCompletionRef.set(synthDone)
+
+        return try {
+            val synthParams = Bundle().apply {
+                putFloat(TextToSpeech.Engine.KEY_PARAM_VOLUME, (volumePercent.coerceIn(10, 100) / 100f))
             }
+            val res = currentTts.synthesizeToFile(text, synthParams, rawFile, id)
+            if (res == TextToSpeech.ERROR) {
+                pendingUtterances.remove(id)
+                return false
+            }
+
+            val synthTimeoutMs = (text.length * 160L).coerceIn(5000L, 14000L)
+            val synthesizedOk = withTimeoutOrNull(synthTimeoutMs) { synthDone.await() } == true
+            if (!synthesizedOk || !rawFile.exists() || rawFile.length() < 44) {
+                return false
+            }
+
+            val fileToPlay = withContext(Dispatchers.IO) {
+                val processed = HumanVoiceProcessor.processWavFile(rawFile, fxFile, effectMode)
+                if (processed && fxFile.exists() && fxFile.length() > 44) fxFile else rawFile
+            }
+
+            playWavFileSuspend(fileToPlay, volumePercent)
+        } catch (e: Exception) {
+            Log.w(TAG, "DSP synthesis pipeline fallback to direct TTS: ${e.message}")
+            false
+        } finally {
+            pendingUtterances.remove(id)
+            activeCompletionRef.compareAndSet(synthDone, null)
+            runCatching { if (rawFile.exists()) rawFile.delete() }
+            runCatching { if (fxFile.exists()) fxFile.delete() }
+        }
+    }
+
+    private suspend fun playWavFileSuspend(wavFile: File, volumePercent: Int): Boolean {
+        val playbackDone = CompletableDeferred<Boolean>()
+        activeCompletionRef.set(playbackDone)
+        var player: MediaPlayer? = null
+
+        return try {
+            val vol = (volumePercent.coerceIn(10, 100) / 100f).coerceIn(0.1f, 1.0f)
+            player = MediaPlayer().apply {
+                setAudioAttributes(speechAudioAttributes)
+                setDataSource(wavFile.absolutePath)
+                setVolume(vol, vol)
+                setOnCompletionListener {
+                    playbackDone.complete(true)
+                }
+                setOnErrorListener { _, what, extra ->
+                    Log.w(TAG, "MediaPlayer playback error what=$what extra=$extra")
+                    playbackDone.complete(false)
+                    true
+                }
+                prepare()
+            }
+            activeMediaPlayerRef.set(player)
+            val durationMs = player.duration.toLong().coerceIn(500L, 25000L)
+            player.start()
+            withTimeoutOrNull(durationMs + 2500L) { playbackDone.await() } == true
+        } catch (e: Exception) {
+            Log.w(TAG, "Failed playing processed WAV: ${e.message}")
+            false
+        } finally {
+            activeCompletionRef.compareAndSet(playbackDone, null)
+            activeMediaPlayerRef.compareAndSet(player, null)
+            runCatching {
+                player?.stop()
+            }
+            runCatching {
+                player?.release()
+            }
+        }
+    }
+
+    private suspend fun speakDirectSuspend(text: String) {
+        val currentTts = tts ?: return
+        val utteranceId = UUID.randomUUID().toString()
+        val completion = CompletableDeferred<Boolean>()
+        pendingUtterances[utteranceId] = completion
+        activeCompletionRef.set(completion)
+
+        try {
+            val safetyTimeoutMs = (text.length * 170L).coerceIn(6000L, 18000L)
+            val params = Bundle().apply {
+                putInt(TextToSpeech.Engine.KEY_PARAM_STREAM, AudioManager.STREAM_MUSIC)
+            }
+            val speakResult = currentTts.speak(text, TextToSpeech.QUEUE_ADD, params, utteranceId)
+            if (speakResult == TextToSpeech.ERROR) {
+                Log.e(TAG, "Direct TTS speak returned ERROR, retrying after reinit")
+                pendingUtterances.remove(utteranceId)
+                reinitialize()
+                if (awaitInitialization(3000L)) {
+                    val retryTts = tts ?: return
+                    val retryId = UUID.randomUUID().toString()
+                    val retryCompletion = CompletableDeferred<Boolean>()
+                    pendingUtterances[retryId] = retryCompletion
+                    activeCompletionRef.set(retryCompletion)
+                    val retryRes = retryTts.speak(text, TextToSpeech.QUEUE_ADD, params, retryId)
+                    if (retryRes != TextToSpeech.ERROR) {
+                        withTimeoutOrNull(safetyTimeoutMs) { retryCompletion.await() }
+                    }
+                    pendingUtterances.remove(retryId)
+                }
+            } else {
+                withTimeoutOrNull(safetyTimeoutMs) { completion.await() }
+            }
+        } finally {
+            pendingUtterances.remove(utteranceId)
+            activeCompletionRef.compareAndSet(completion, null)
         }
     }
 
@@ -554,8 +1016,11 @@ class TtsEngine(private val context: Context) : TextToSpeech.OnInitListener {
         volume: Int,
         rate: Float? = null,
         pitch: Float? = null,
-        voiceName: String? = null
+        voiceName: String? = null,
+        language: String? = null
     ) {
+        val cleanText = IndianSpeechNormalizer.finalizeUtterance(text)
+        if (cleanText.isBlank()) return
         ensureInitialized()
         if (!isInitialized) return
         val sessionToken = acquireSessionToken(volume)
@@ -567,29 +1032,24 @@ class TtsEngine(private val context: Context) : TextToSpeech.OnInitListener {
         }
 
         try {
+            val effectiveLang = language ?: cachedLanguageTag ?: "en-IN"
+            setLanguage(effectiveLang)
+            if (!voiceName.isNullOrBlank()) setVoiceByName(voiceName, effectiveLang)
             rate?.let { setSpeechRate(it) }
             pitch?.let { setPitch(it) }
-            voiceName?.let { setVoiceByName(it) }
 
             val utteranceId = UUID.randomUUID().toString()
             val currentTts = tts ?: run {
                 releaseOnce()
                 return
             }
-            currentTts.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
-                override fun onStart(id: String?) {}
-                override fun onDone(id: String?) {
-                    if (id == utteranceId) releaseOnce()
-                }
-                override fun onError(id: String?) {
-                    if (id == utteranceId) releaseOnce()
-                }
-                override fun onStop(id: String?, interrupted: Boolean) {
-                    if (id == utteranceId) releaseOnce()
-                }
-            })
-            val res = currentTts.speak(text, TextToSpeech.QUEUE_FLUSH, null, utteranceId)
+            pendingCallbacks[utteranceId] = { releaseOnce() }
+            val params = Bundle().apply {
+                putInt(TextToSpeech.Engine.KEY_PARAM_STREAM, AudioManager.STREAM_MUSIC)
+            }
+            val res = currentTts.speak(cleanText, TextToSpeech.QUEUE_ADD, params, utteranceId)
             if (res == TextToSpeech.ERROR) {
+                pendingCallbacks.remove(utteranceId)
                 releaseOnce()
             }
         } catch (e: Exception) {
@@ -598,15 +1058,31 @@ class TtsEngine(private val context: Context) : TextToSpeech.OnInitListener {
         }
     }
 
+    private fun completeAllPending(result: Boolean) {
+        pendingUtterances.entries.toList().forEach { (k, def) ->
+            pendingUtterances.remove(k)
+            def.complete(result)
+        }
+        pendingCallbacks.entries.toList().forEach { (k, cb) ->
+            pendingCallbacks.remove(k)
+            cb.invoke()
+        }
+    }
+
     fun stop() {
         try {
+            activeMediaPlayerRef.getAndSet(null)?.let { mp ->
+                runCatching { mp.stop() }
+                runCatching { mp.release() }
+            }
             tts?.stop()
         } catch (e: Exception) {
             Log.w(TAG, "Error stopping TTS: ${e.message}")
         } finally {
             synchronized(sessionLock) {
                 sessionGeneration.incrementAndGet()
-                activeCompletionRef.getAndSet(null)?.complete(Unit)
+                activeCompletionRef.getAndSet(null)?.complete(false)
+                completeAllPending(false)
                 activeSessions.set(0)
                 restoreVolumeLocked()
                 releaseAudioFocus()

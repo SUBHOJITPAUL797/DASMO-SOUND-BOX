@@ -81,7 +81,11 @@ class SettingsRepositoryImpl(private val context: Context) : SettingsRepository 
             appLockPassword = preferences[PreferencesKeys.APP_LOCK_PASSWORD] ?: "",
             lockedAppPackages = preferences[PreferencesKeys.LOCKED_APP_PACKAGES] ?: emptySet(),
             intruderSelfieEnabled = preferences[PreferencesKeys.INTRUDER_SELFIE_ENABLED] ?: true,
-            hasSeenKioskBatteryNotice = preferences[PreferencesKeys.HAS_SEEN_KIOSK_BATTERY_NOTICE] ?: false
+            hasSeenKioskBatteryNotice = preferences[PreferencesKeys.HAS_SEEN_KIOSK_BATTERY_NOTICE] ?: false,
+            voiceEffectMode = com.example.util.VoiceEffectMode.fromId(
+                preferences[PreferencesKeys.VOICE_EFFECT_MODE]
+            ).id,
+            ttsEnginePackage = preferences[PreferencesKeys.TTS_ENGINE_PACKAGE] ?: ""
         )
     }
 
@@ -133,6 +137,8 @@ class SettingsRepositoryImpl(private val context: Context) : SettingsRepository 
             preferences[PreferencesKeys.LOCKED_APP_PACKAGES] = updated.lockedAppPackages
             preferences[PreferencesKeys.INTRUDER_SELFIE_ENABLED] = updated.intruderSelfieEnabled
             preferences[PreferencesKeys.HAS_SEEN_KIOSK_BATTERY_NOTICE] = updated.hasSeenKioskBatteryNotice
+            preferences[PreferencesKeys.VOICE_EFFECT_MODE] = updated.voiceEffectMode
+            preferences[PreferencesKeys.TTS_ENGINE_PACKAGE] = updated.ttsEnginePackage
             _cachedSettings.value = updated
         }
     }
