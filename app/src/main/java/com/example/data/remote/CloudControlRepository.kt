@@ -1,8 +1,8 @@
 package com.example.data.remote
 
+import android.annotation.SuppressLint
 import android.content.Context
 import com.example.BuildConfig
-import com.example.R
 import com.example.util.AdminAuthManager
 import com.example.util.AppShareHelper
 import com.google.firebase.auth.FirebaseAuth
@@ -20,8 +20,19 @@ import java.util.UUID
 
 class CloudControlRepository(private val context: Context) {
 
-    private val databaseId: String by lazy {
-        context.getString(R.string.firestore_database_id)
+    private val databaseId: String by lazy { resolveDatabaseId() }
+
+    @SuppressLint("DiscouragedApi")
+    private fun resolveDatabaseId(): String {
+        val resId = context.resources.getIdentifier(
+            "firestore_database_id",
+            "string",
+            context.packageName
+        )
+        if (resId == 0) {
+            throw IllegalStateException("Firebase database configuration is missing.")
+        }
+        return context.getString(resId)
     }
 
     private val firestore: FirebaseFirestore by lazy {
