@@ -32,11 +32,11 @@
 > The In-App Updater parses the `versionCode`, tag, and changelog headers automatically.
 
 ```markdown
-# 🔊 DASMO Sound Box v1.0.15 — Automated Verified Release
+# 🔊 DASMO Sound Box v1.0.16 — Automated Verified Release
 
 ### 🏷️ Metadata
-- **Version:** `v1.0.15`
-- **versionCode:** `16`
+- **Version:** `v1.0.16`
+- **versionCode:** `17`
 - **Package:** `com.aistudio.soundbox.dsmo`
 - **Channel:** Production (Stable)
 - **Minimum OS:** Android 7.0 (API Level 24)
@@ -47,7 +47,7 @@
 
 ### 🚀 Changes in This Release
 
-- ci: restore and verify Firebase config and harden base64 decoding (`95497a4`)
+- feat(payment): add email transaction parsing and debit alert support (`9d4f543`)
 
 ---
 
@@ -61,7 +61,7 @@
 
 | File | Type | Target Architecture | Size | Checksum (SHA-256) |
 | :--- | :--- | :--- | :--- | :--- |
-| [`dasmo-soundbox-v1.0.15.apk`](https://github.com/SUBHOJITPAUL797/DASMO-SOUND-BOX/releases/download/v1.0.15/dasmo-soundbox-v1.0.15.apk) | Production APK | Universal (arm64-v8a, armeabi-v7a, x86_64) | 23.55 MB (24,695,012 bytes) | `1e420d84414b11060e08e89482be8eccc87673624414ee681da1af29693de3d1` |
+| [`dasmo-soundbox-v1.0.16.apk`](https://github.com/SUBHOJITPAUL797/DASMO-SOUND-BOX/releases/download/v1.0.16/dasmo-soundbox-v1.0.16.apk) | Production APK | Universal (arm64-v8a, armeabi-v7a, x86_64) | 24.88 MB (26,090,127 bytes) | `b1a3784fb18ce80309571dd60d09ec0f6536400d6b4b26dbd6cc47355bc3d5dd` |
 ```
 
 ### 🛠️ Detailed Changelog
@@ -84,12 +84,12 @@
 
 ---
 
-## 🚀 Current Production Release: v1.0.15
+## 🚀 Current Production Release: v1.0.16
 
 ### Version Summary
-- **Tag:** `v1.0.15`
-- **Version Code:** `16`
-- **Version Name:** `1.0.15`
+- **Tag:** `v1.0.16`
+- **Version Code:** `17`
+- **Version Name:** `1.0.16`
 - **Status:** General Availability (GA)
 - **Repository:** `SUBHOJITPAUL797/DASMO-SOUND-BOX`
 
