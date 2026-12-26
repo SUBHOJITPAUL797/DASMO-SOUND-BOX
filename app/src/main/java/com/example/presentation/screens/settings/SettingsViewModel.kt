@@ -206,6 +206,14 @@ class SettingsViewModel : ViewModel() {
         viewModelScope.launch { settingsRepo.updateSettings { it.copy(notificationDetectionEnabled = enabled) } }
     }
 
+    fun updateEmailAlerts(enabled: Boolean) {
+        viewModelScope.launch { settingsRepo.updateSettings { it.copy(emailAlertsEnabled = enabled) } }
+    }
+
+    fun updateDebitEmailAlerts(enabled: Boolean) {
+        viewModelScope.launch { settingsRepo.updateSettings { it.copy(debitEmailAlertsEnabled = enabled) } }
+    }
+
     fun updateVolume(volume: Int) {
         viewModelScope.launch { settingsRepo.updateSettings { it.copy(announcementVolume = volume) } }
     }

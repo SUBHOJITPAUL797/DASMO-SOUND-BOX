@@ -641,9 +641,19 @@ object PdfStatementExporter {
         val dateStr = SimpleDateFormat("dd MMM yy, hh:mm a", Locale.getDefault()).format(Date(tx.timestamp))
         val payer = tx.payerName?.trim()?.takeIf { it.isNotBlank() } ?: "Walk-in Customer"
         val channel = normalizeChannelName(tx.sourceAppName)
-        val sourceMode = if (tx.sourceType.equals("SMS", ignoreCase = true)) "BANK SMS" else "UPI APP"
+        val sourceMode = when {
+            tx.sourceType.equals("SMS", ignoreCase = true) -> "BANK SMS"
+            tx.sourceAppName.contains("Gmail", true) ||
+                tx.sourceAppName.contains("Outlook", true) ||
+                tx.sourceAppName.contains("Mail", true) -> "EMAIL"
+            else -> "UPI APP"
+        }
         val utr = tx.refId?.trim()?.takeIf { it.isNotBlank() } ?: "—"
-        val amountStr = formatInr(tx.amount)
+        val amountStr = if (tx.status == AnnouncementStatus.DEBIT_ALERT.name) {
+            "-${formatInr(tx.amount)}"
+        } else {
+            formatInr(tx.amount)
+        }
 
         val idxPaint = makePaint(8.5f, COLOR_MUTED, bold = true)
         val bodyPaint = makeTextPaint(9f, COLOR_INK, bold = false)
@@ -690,6 +700,7 @@ object PdfStatementExporter {
         // Col 6: Status Pill
         val (statusLabel, pillBg, pillText) = when (tx.status) {
             AnnouncementStatus.ANNOUNCED.name -> Triple("VERIFIED", COLOR_EMERALD_SOFT, COLOR_EMERALD_TEXT)
+            AnnouncementStatus.DEBIT_ALERT.name -> Triple("DEBIT", COLOR_AMBER_SOFT, COLOR_AMBER_TEXT)
             AnnouncementStatus.DUPLICATE_SKIPPED.name -> Triple("DUPLICATE", COLOR_AMBER_SOFT, COLOR_AMBER_TEXT)
             AnnouncementStatus.BELOW_THRESHOLD.name -> Triple("BELOW MIN", COLOR_AMBER_SOFT, COLOR_AMBER_TEXT)
             else -> Triple("IGNORED", COLOR_SURFACE_SOFT, COLOR_MUTED)

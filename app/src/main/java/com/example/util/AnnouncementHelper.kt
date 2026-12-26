@@ -30,12 +30,10 @@ object AnnouncementHelper {
         val sessionToken = tts.acquireSessionToken(settings.announcementVolume)
         try {
             var playedChime = false
+            var overlapMs = 0L
             if (settings.chimeEnabled) {
                 playedChime = ChimePlayer.play(context, settings.chimeSound, settings.announcementVolume)
-                val waitMs = ChimePlayer.getChimeDurationMs(settings.chimeSound)
-                if (playedChime && waitMs > 0L) {
-                    delay(waitMs)
-                }
+                overlapMs = if (playedChime) ChimePlayer.getChimeOverlapMs(settings.chimeSound) else 0L
             }
 
             tts.announceSuspend(
@@ -48,7 +46,9 @@ object AnnouncementHelper {
                 language = settings.language,
                 voiceEffectMode = settings.voiceEffectMode,
                 ttsEnginePackage = settings.ttsEnginePackage,
-                afterChime = playedChime
+                afterChime = playedChime,
+                preDelayMs = overlapMs,
+                preferInstantSpeech = true
             )
         } finally {
             tts.releaseSessionToken(sessionToken)
@@ -65,12 +65,10 @@ object AnnouncementHelper {
         val sessionToken = tts.acquireSessionToken(settings.announcementVolume)
         try {
             var playedChime = false
+            var overlapMs = 0L
             if (settings.chimeEnabled) {
                 playedChime = ChimePlayer.play(context, settings.chimeSound, settings.announcementVolume)
-                val waitMs = ChimePlayer.getChimeDurationMs(settings.chimeSound)
-                if (playedChime && waitMs > 0L) {
-                    delay(waitMs)
-                }
+                overlapMs = if (playedChime) ChimePlayer.getChimeOverlapMs(settings.chimeSound) else 0L
             }
 
             tts.announceSuspend(
@@ -83,7 +81,9 @@ object AnnouncementHelper {
                 language = settings.language,
                 voiceEffectMode = settings.voiceEffectMode,
                 ttsEnginePackage = settings.ttsEnginePackage,
-                afterChime = playedChime
+                afterChime = playedChime,
+                preDelayMs = overlapMs,
+                preferInstantSpeech = true
             )
         } finally {
             tts.releaseSessionToken(sessionToken)

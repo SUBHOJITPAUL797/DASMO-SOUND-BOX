@@ -496,4 +496,133 @@ object PaymentParser {
                     .replaceFirstChar { if (it.isLowerCase()) it.titlecase(Locale.getDefault()) else it.toString() }
             }
     }
+
+    data class EmailParseResult(
+        val amount: Double,
+        val isDebit: Boolean,
+        val merchantOrPayer: String? = null,
+        val refId: String? = null,
+        val bankName: String? = null
+    )
+
+    private val EMAIL_BANK_CONTEXT_REGEX = Regex(
+        """(?i)\b(?:bank|a\/c|acct|account|savings\s+a\/c|current\s+a\/c|debit\s+card|credit\s+card|card\s+ending|upi|imps|neft|rtgs|hdfc|sbi|icici|axis|kotak|pnb|bob|baroda|canara|union\s+bank|indian\s+bank|idfc|indusind|yes\s+bank|rbl|federal\s+bank|au\s+bank|bandhan|paytm|phonepe|razorpay|txn|transaction|alert|statement\s+alert)\b"""
+    )
+
+    private val EMAIL_STRICT_EXCLUDE_REGEX = Regex(
+        """(?i)(?:\b(?:otp|one\s+time\s+password|verification\s+code|login\s+code|reset\s+password|pre-?approved|loan\s+offer|personal\s+loan|credit\s+limit|cibil|cashback\s+up\s+to|win\s+up\s+to|discount|%\s*off|coupon|voucher|newsletter|unsubscribe|webinar|survey|rate\s+your|bill\s+due|payment\s+due|due\s+date|due\s+on|overdue|upcoming\s+emi|scheduled\s+payment|mandate\s+created|transaction\s+failed|payment\s+failed|declined|unsuccessful|cancelled|canceled|pending\s+confirmation)\b|ओटीपी|लोन|ऑफर)"""
+    )
+
+    private val EMAIL_DEBIT_PATTERNS = listOf(
+        Regex("""(?:debited|deducted|withdrawn|charged|spent)\s+(?:with|by|for|of|from\s+[^0-9\n]{0,35}?)?\s*(?:₹\s*|R[se]\.?\s*|INR\s*)([\d,]+(?:\.\d{1,2})?)""", RegexOption.IGNORE_CASE),
+        Regex("""(?:₹\s*|R[se]\.?\s*|INR\s*)([\d,]+(?:\.\d{1,2})?)\s+(?:has\s+been\s+|was\s+)?(?:debited|deducted|withdrawn|spent|charged|paid\s+(?:to|from)|sent\s+(?:to|from)|transferred\s+from)""", RegexOption.IGNORE_CASE),
+        Regex("""(?:debit|deduction|withdrawal|spend|purchase)\s+(?:alert\s*[:–-]?\s*)?(?:of\s+)?(?:₹\s*|R[se]\.?\s*|INR\s*)([\d,]+(?:\.\d{1,2})?)""", RegexOption.IGNORE_CASE),
+        Regex("""(?:you\s+(?:have\s+)?(?:paid|sent|spent|transferred)|payment\s+made\s+(?:of|for)|auto[\s-]*debit\s+(?:of|for))\s*(?:₹\s*|R[se]\.?\s*|INR\s*)([\d,]+(?:\.\d{1,2})?)""", RegexOption.IGNORE_CASE),
+        Regex("""(?:upi|imps|neft|rtgs)[\/\s-]+dr[\/\s:-]*(?:₹\s*|R[se]\.?\s*|INR\s*)?([\d,]+(?:\.\d{1,2})?)""", RegexOption.IGNORE_CASE)
+    )
+
+    private val EMAIL_DEBIT_MERCHANT_PATTERNS = listOf(
+        Regex("""(?i)\b(?:towards|at|to|merchant)\s+([\p{L}\p{M}0-9\s.&'-]{2,36}?)(?:\s+(?:on|via|using|with|ref|upi|vpa|txn|dated|if|not|for|bal|avl|available|your)\b|\.|,|\(|$|\n)"""),
+        Regex("""(?i)\b(?:info|vpa|upi)[\s:/-]+(?:p2m|p2a|dr)?\/?\d*\/?([\p{L}\p{M}0-9\s.&'-]{2,32}?)(?:\/|\.|,|\n|$)""")
+    )
+
+    private val EMAIL_BANK_NAME_REGEX = Regex(
+        """(?i)\b(HDFC\s+Bank|ICICI\s+Bank|Axis\s+Bank|Kotak(?:\s+Mahindra)?\s+Bank|State\s+Bank\s+of\s+India|SBI|PNB|Bank\s+of\s+Baroda|Canara\s+Bank|Union\s+Bank|Indian\s+Bank|IDFC\s+FIRST(?:\s+Bank)?|IndusInd(?:\s+Bank)?|YES\s+Bank|RBL\s+Bank|Federal\s+Bank|AU\s+Small\s+Finance\s+Bank|Bandhan\s+Bank|Paytm\s+Payments\s+Bank|Airtel\s+Payments\s+Bank)\b"""
+    )
+
+    /**
+     * Parses official bank credit AND debit email notifications (Gmail, Outlook, Yahoo, Samsung Email).
+     * Never changes [parse] so SMS/UPI debit-rejection behavior remains strictly preserved.
+     */
+    fun parseBankEmail(text: String, fallbackTitle: String? = null): EmailParseResult? {
+        val cleanText = text.replace('\u00A0', ' ')
+            .replace('\u202F', ' ')
+            .replace('\u200B', ' ')
+            .replace('\uFEFF', ' ')
+            .trim()
+        if (cleanText.isBlank()) return null
+
+        val combined = if (!fallbackTitle.isNullOrBlank() && !cleanText.contains(fallbackTitle, ignoreCase = true)) {
+            "$fallbackTitle $cleanText"
+        } else {
+            cleanText
+        }
+
+        // Strict spam/OTP/promo/bill-due/failed filter
+        if (EMAIL_STRICT_EXCLUDE_REGEX.containsMatchIn(combined)) return null
+
+        // Require clear banking/financial alert context so normal emails with ₹ amounts are ignored
+        if (!EMAIL_BANK_CONTEXT_REGEX.containsMatchIn(combined)) return null
+
+        val bankName = EMAIL_BANK_NAME_REGEX.find(combined)?.groupValues?.get(1)?.replace(WHITESPACE_REGEX, " ")?.trim()
+        val refId = extractRefId(combined)
+
+        // 1. Check explicit bank debit/deduction first (if email explicitly says debited/deducted, never mislabel as credit)
+        val hasDebitSignal = STRONG_DEBIT_REGEX.containsMatchIn(combined) ||
+            combined.contains("debited", ignoreCase = true) ||
+            combined.contains("deducted", ignoreCase = true) ||
+            combined.contains("withdrawn", ignoreCase = true) ||
+            combined.contains("auto-debit", ignoreCase = true) ||
+            combined.contains("auto debit", ignoreCase = true) ||
+            combined.contains("debit alert", ignoreCase = true) ||
+            combined.contains("debit of", ignoreCase = true) ||
+            combined.contains("spent on", ignoreCase = true) ||
+            combined.contains("spent at", ignoreCase = true)
+
+        if (hasDebitSignal) {
+            for (pattern in EMAIL_DEBIT_PATTERNS) {
+                val match = pattern.find(combined)
+                if (match != null) {
+                    val amount = match.groupValues[1].replace(",", "").toDoubleOrNull()
+                    if (amount != null && amount > 0) {
+                        var merchant: String? = null
+                        for (mp in EMAIL_DEBIT_MERCHANT_PATTERNS) {
+                            val m = mp.find(combined)
+                            if (m != null) {
+                                val cleaned = sanitizeAndFormatName(m.groupValues[1])
+                                if (cleaned != null) {
+                                    merchant = cleaned
+                                    break
+                                }
+                            }
+                        }
+                        return EmailParseResult(
+                            amount = amount,
+                            isDebit = true,
+                            merchantOrPayer = merchant ?: bankName,
+                            refId = refId,
+                            bankName = bankName
+                        )
+                    }
+                }
+            }
+            return null
+        }
+
+        // 2. Otherwise check credit receipt using our existing battle-tested parser
+        val credit = parse(cleanText, fallbackTitle, null)
+        if (credit.amount != null && credit.isCredit) {
+            return EmailParseResult(
+                amount = credit.amount,
+                isDebit = false,
+                merchantOrPayer = credit.payerName ?: bankName,
+                refId = credit.refId ?: refId,
+                bankName = bankName
+            )
+        }
+
+        // 3. Bank email credit fallback (e.g., "Rs 2,500.00 credited to your HDFC Bank A/c")
+        val altCredit = parse(combined, fallbackTitle, null)
+        if (altCredit.amount != null && altCredit.isCredit) {
+            return EmailParseResult(
+                amount = altCredit.amount,
+                isDebit = false,
+                merchantOrPayer = altCredit.payerName ?: bankName,
+                refId = altCredit.refId ?: refId,
+                bankName = bankName
+            )
+        }
+
+        return null
+    }
 }

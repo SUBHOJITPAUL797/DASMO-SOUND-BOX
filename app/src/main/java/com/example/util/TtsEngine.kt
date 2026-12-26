@@ -726,6 +726,48 @@ class TtsEngine(private val context: Context) : TextToSpeech.OnInitListener {
         return IndianSpeechNormalizer.finalizeUtterance(raw)
     }
 
+    fun buildDebitAnnouncementText(
+        amount: Double,
+        merchantOrBank: String? = null,
+        language: String = "en-IN",
+        bilingualEnabled: Boolean = false
+    ): String {
+        val amountWords = IndianNumberFormatter.format(amount, language)
+        val cleanName = IndianSpeechNormalizer.normalizeIndianName(merchantOrBank)
+        val core = when {
+            cleanName != null -> when (language) {
+                "hi-IN" -> "$amountWords रुपये, $cleanName के लिए डेबिट हुए"
+                "bn-IN" -> "$amountWords টাকা, $cleanName থেকে কাটা হয়েছে"
+                "mr-IN" -> "$amountWords रुपये, $cleanName साठी डेबिट झाले"
+                "ta-IN" -> "$amountWords ரூபாய், $cleanName கணக்கிலிருந்து கழிக்கப்பட்டது"
+                "te-IN" -> "$amountWords రూపాయలు, $cleanName కోసం డెబిట్ చేయబడ్డాయి"
+                "gu-IN" -> "$amountWords રૂપિયા, $cleanName માટે ડેબિટ થયા"
+                "kn-IN" -> "$amountWords ರೂಪಾಯಿ, $cleanName ಗಾಗಿ ಡೆಬಿಟ್ ಆಗಿದೆ"
+                "pa-IN" -> "$amountWords ਰੁਪਏ, $cleanName ਲਈ ਡੈਬਿਟ ਹੋਏ"
+                "ml-IN" -> "$amountWords രൂപ, $cleanName നായി ഡെബിറ്റ് ചെയ്തു"
+                else -> "Rupees $amountWords debited for $cleanName"
+            }
+            else -> when (language) {
+                "hi-IN" -> "आपके खाते से $amountWords रुपये डेबिट हुए"
+                "bn-IN" -> "আপনার অ্যাকাউন্ট থেকে $amountWords টাকা কাটা হয়েছে"
+                "mr-IN" -> "तुमच्या खात्यातून $amountWords रुपये डेबिट झाले"
+                "ta-IN" -> "உங்கள் கணக்கிலிருந்து $amountWords ரூபாய் கழிக்கப்பட்டது"
+                "te-IN" -> "మీ ఖాతా నుండి $amountWords రూపాయలు డెబిట్ చేయబడ్డాయి"
+                "gu-IN" -> "તમારા ખાતામાંથી $amountWords રૂપિયા ડેબિટ થયા"
+                "kn-IN" -> "ನಿಮ್ಮ ಖಾತೆಯಿಂದ $amountWords ರೂಪಾಯಿ ಡೆಬಿಟ್ ಆಗಿದೆ"
+                "pa-IN" -> "ਤੁਹਾਡੇ ਖਾਤੇ ਵਿੱਚੋਂ $amountWords ਰੁਪਏ ਡੈਬਿਟ ਹੋਏ"
+                "ml-IN" -> "നിങ്ങളുടെ അക്കൗണ്ടിൽ നിന്ന് $amountWords രൂപ ഡെബിറ്റ് ചെയ്തു"
+                else -> "Rupees $amountWords debited from your bank account"
+            }
+        }
+        val englishSuffix = if (bilingualEnabled && language != "en-IN") {
+            val engWords = IndianNumberFormatter.format(amount, "en-IN")
+            if (cleanName != null) ". $engWords rupees debited for $cleanName"
+            else ". $engWords rupees debited"
+        } else ""
+        return IndianSpeechNormalizer.finalizeUtterance("$core$englishSuffix")
+    }
+
     private fun requestAudioFocus() {
         try {
             audioManager?.let { am ->
@@ -824,12 +866,15 @@ class TtsEngine(private val context: Context) : TextToSpeech.OnInitListener {
         language: String? = null,
         voiceEffectMode: String? = null,
         ttsEnginePackage: String? = null,
-        afterChime: Boolean = false
+        afterChime: Boolean = false,
+        preDelayMs: Long = 0L,
+        preferInstantSpeech: Boolean = false
     ) {
         val cleanText = IndianSpeechNormalizer.finalizeUtterance(text)
         if (cleanText.isBlank()) return
 
         speakMutex.withLock {
+            val startMs = System.currentTimeMillis()
             if (!ttsEnginePackage.isNullOrBlank() && ttsEnginePackage != desiredEnginePackage) {
                 setPreferredEngine(ttsEnginePackage)
             } else {
@@ -861,9 +906,39 @@ class TtsEngine(private val context: Context) : TextToSpeech.OnInitListener {
 
                 val effectMode = VoiceEffectMode.fromId(voiceEffectMode)
                 if (effectMode == VoiceEffectMode.NATURAL_PURE) {
+                    val remainingWait = (preDelayMs - (System.currentTimeMillis() - startMs)).coerceAtLeast(0L)
+                    if (remainingWait > 0L) delay(remainingWait)
                     // Pure unmodified neural speech with lowest latency
                     speakDirectSuspend(cleanText)
+                } else if (preferInstantSpeech) {
+                    // Instant SoundBox path: synthesize in parallel with chime tail; if device TTS
+                    // takes too long to write WAV, immediately speak directly so there is zero gap.
+                    val remainingWait = (preDelayMs - (System.currentTimeMillis() - startMs)).coerceAtLeast(0L)
+                    val fastReadyFile = prepareFastDspFileOrNull(
+                        text = cleanText,
+                        effectMode = effectMode,
+                        volumePercent = volume,
+                        waitBudgetMs = remainingWait + 220L,
+                        minStartAtMs = startMs + preDelayMs
+                    )
+                    if (fastReadyFile != null) {
+                        val (fileToPlay, cleanupFiles) = fastReadyFile
+                        try {
+                            val played = playWavFileSuspend(fileToPlay, volume)
+                            if (!played) {
+                                speakDirectSuspend(cleanText)
+                            }
+                        } finally {
+                            cleanupFiles.forEach { runCatching { if (it.exists()) it.delete() } }
+                        }
+                    } else {
+                        val tailWait = (startMs + preDelayMs - System.currentTimeMillis()).coerceAtLeast(0L)
+                        if (tailWait > 0L) delay(tailWait)
+                        speakDirectSuspend(cleanText, flushQueue = true)
+                    }
                 } else {
+                    val remainingWait = (preDelayMs - (System.currentTimeMillis() - startMs)).coerceAtLeast(0L)
+                    if (remainingWait > 0L) delay(remainingWait)
                     val dspSuccess = trySynthesizeAndPlayWithDsp(
                         text = cleanText,
                         effectMode = effectMode,
@@ -880,6 +955,68 @@ class TtsEngine(private val context: Context) : TextToSpeech.OnInitListener {
                 if (sessionToken != null) {
                     releaseSessionToken(sessionToken)
                 }
+            }
+        }
+    }
+
+    /**
+     * Starts synthesizeToFile immediately and waits only up to [waitBudgetMs] (overlapping the chime).
+     * Returns the processed WAV file ready to play if finished quickly, or null so caller can fall back
+     * immediately to direct TTS.speak with zero audible delay after the beep.
+     */
+    private suspend fun prepareFastDspFileOrNull(
+        text: String,
+        effectMode: VoiceEffectMode,
+        volumePercent: Int,
+        waitBudgetMs: Long,
+        minStartAtMs: Long
+    ): Pair<File, List<File>>? {
+        val currentTts = tts ?: return null
+        val synthDir = File(context.cacheDir, "tts_synth")
+        if (!synthDir.exists()) synthDir.mkdirs()
+
+        val id = UUID.randomUUID().toString()
+        val rawFile = File(synthDir, "raw_$id.wav")
+        val fxFile = File(synthDir, "fx_$id.wav")
+        val synthDone = CompletableDeferred<Boolean>()
+        pendingUtterances[id] = synthDone
+        activeCompletionRef.set(synthDone)
+
+        var handedOff = false
+        return try {
+            val synthParams = Bundle().apply {
+                putFloat(TextToSpeech.Engine.KEY_PARAM_VOLUME, (volumePercent.coerceIn(10, 100) / 100f))
+            }
+            val res = currentTts.synthesizeToFile(text, synthParams, rawFile, id)
+            if (res == TextToSpeech.ERROR) {
+                return null
+            }
+
+            val synthesizedOk = withTimeoutOrNull(waitBudgetMs.coerceAtLeast(150L)) { synthDone.await() } == true
+            if (!synthesizedOk || !rawFile.exists() || rawFile.length() < 44) {
+                Log.d(TAG, "Instant speech fallback: WAV synth exceeded ${waitBudgetMs}ms budget; speaking directly")
+                return null
+            }
+
+            val fileToPlay = withContext(Dispatchers.IO) {
+                val processed = HumanVoiceProcessor.processWavFile(rawFile, fxFile, effectMode)
+                if (processed && fxFile.exists() && fxFile.length() > 44) fxFile else rawFile
+            }
+
+            val tailWait = (minStartAtMs - System.currentTimeMillis()).coerceAtLeast(0L)
+            if (tailWait > 0L) delay(tailWait)
+
+            handedOff = true
+            fileToPlay to listOf(rawFile, fxFile)
+        } catch (e: Exception) {
+            Log.w(TAG, "Fast DSP prep fallback to direct TTS: ${e.message}")
+            null
+        } finally {
+            pendingUtterances.remove(id)
+            activeCompletionRef.compareAndSet(synthDone, null)
+            if (!handedOff) {
+                runCatching { if (rawFile.exists()) rawFile.delete() }
+                runCatching { if (fxFile.exists()) fxFile.delete() }
             }
         }
     }
@@ -973,7 +1110,7 @@ class TtsEngine(private val context: Context) : TextToSpeech.OnInitListener {
         }
     }
 
-    private suspend fun speakDirectSuspend(text: String) {
+    private suspend fun speakDirectSuspend(text: String, flushQueue: Boolean = false) {
         val currentTts = tts ?: return
         val utteranceId = UUID.randomUUID().toString()
         val completion = CompletableDeferred<Boolean>()
@@ -985,7 +1122,8 @@ class TtsEngine(private val context: Context) : TextToSpeech.OnInitListener {
             val params = Bundle().apply {
                 putInt(TextToSpeech.Engine.KEY_PARAM_STREAM, AudioManager.STREAM_MUSIC)
             }
-            val speakResult = currentTts.speak(text, TextToSpeech.QUEUE_ADD, params, utteranceId)
+            val queueMode = if (flushQueue) TextToSpeech.QUEUE_FLUSH else TextToSpeech.QUEUE_ADD
+            val speakResult = currentTts.speak(text, queueMode, params, utteranceId)
             if (speakResult == TextToSpeech.ERROR) {
                 Log.e(TAG, "Direct TTS speak returned ERROR, retrying after reinit")
                 pendingUtterances.remove(utteranceId)

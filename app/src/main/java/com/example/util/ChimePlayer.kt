@@ -150,6 +150,21 @@ object ChimePlayer {
         }
     }
 
+    /**
+     * Returns the short overlap wait so speech begins on the fading tail of the chime
+     * (like a hardware SoundBox) instead of leaving dead silence between beep and amount.
+     */
+    fun getChimeOverlapMs(chimeStyle: String): Long {
+        return when (chimeStyle.uppercase()) {
+            "MUTE" -> 0L
+            "PAYTM_DING_DONG" -> 260L
+            "CASH_BELL" -> 220L
+            "SYNTH_UPBEAT" -> 200L
+            "SYSTEM_DEFAULT" -> 280L
+            else -> 240L
+        }
+    }
+
     suspend fun play(context: Context, chimeStyle: String, volumePercent: Int = 100): Boolean {
         if (chimeStyle.equals("MUTE", ignoreCase = true)) {
             lastPlaybackStreamId = 0

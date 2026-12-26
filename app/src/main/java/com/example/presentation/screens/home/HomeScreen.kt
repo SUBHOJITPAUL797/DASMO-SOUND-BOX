@@ -1398,6 +1398,7 @@ fun ActivityRow(
     val context = LocalContext.current
     val statusColor = when (tx.status) {
         AnnouncementStatus.ANNOUNCED.name -> BrandEmerald
+        AnnouncementStatus.DEBIT_ALERT.name -> BrandCoral
         AnnouncementStatus.DUPLICATE_SKIPPED.name,
         AnnouncementStatus.BELOW_THRESHOLD.name -> BrandAmber
         else -> BrandCoral
@@ -1405,6 +1406,7 @@ fun ActivityRow(
 
     val statusText = when (tx.status) {
         AnnouncementStatus.ANNOUNCED.name -> "Announced"
+        AnnouncementStatus.DEBIT_ALERT.name -> "Debited"
         AnnouncementStatus.DUPLICATE_SKIPPED.name -> "Skipped"
         AnnouncementStatus.BELOW_THRESHOLD.name -> "Below Min"
         else -> "Error"
@@ -1469,10 +1471,14 @@ fun ActivityRow(
                     horizontalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
                     Text(
-                        tx.amountFormatted,
+                        if (tx.status == AnnouncementStatus.DEBIT_ALERT.name) "-${tx.amountFormatted}" else tx.amountFormatted,
                         fontWeight = FontWeight.ExtraBold,
                         style = MaterialTheme.typography.titleMedium,
-                        color = if (tx.status == AnnouncementStatus.ANNOUNCED.name) AppSemanticColors.emeraldText else MaterialTheme.colorScheme.onSurface
+                        color = when (tx.status) {
+                            AnnouncementStatus.ANNOUNCED.name -> AppSemanticColors.emeraldText
+                            AnnouncementStatus.DEBIT_ALERT.name -> AppSemanticColors.coralText
+                            else -> MaterialTheme.colorScheme.onSurface
+                        }
                     )
                     tx.payerName?.let {
                         Text(

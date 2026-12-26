@@ -13,12 +13,13 @@ data class PaymentEvent(
     val refId: String? = null,
     val rawText: String,
     val timestamp: Long = System.currentTimeMillis(),
-    val dedupKey: String = ""
+    val dedupKey: String = "",
+    val isDebit: Boolean = false
 )
 
 enum class SourceType { NOTIFICATION, SMS }
 
-enum class AnnouncementStatus { ANNOUNCED, DUPLICATE_SKIPPED, BELOW_THRESHOLD, PARSE_ERROR }
+enum class AnnouncementStatus { ANNOUNCED, DUPLICATE_SKIPPED, BELOW_THRESHOLD, PARSE_ERROR, DEBIT_ALERT }
 
 @Serializable
 data class MessageTemplate(

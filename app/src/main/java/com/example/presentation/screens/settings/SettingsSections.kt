@@ -389,13 +389,24 @@ fun VoiceStudioSection(
             cornerRadius = 22.dp
         ) {
             Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        "Voice Feel & Warmth",
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.ExtraBold
+                    )
+                    StatusPillBadge(
+                        text = "Instant Speech",
+                        color = AppSemanticColors.emeraldText,
+                        containerColor = AppSemanticColors.emeraldText.copy(alpha = 0.12f)
+                    )
+                }
                 Text(
-                    "Voice Feel & Warmth",
-                    style = MaterialTheme.typography.titleSmall,
-                    fontWeight = FontWeight.ExtraBold
-                )
-                Text(
-                    activeEffect.description,
+                    "${activeEffect.description} • Speaks right on the chime tail with zero gap.",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
@@ -1231,6 +1242,54 @@ fun DetectionReliabilitySection(
                         }
                     }
                 )
+            }
+
+            HorizontalDivider()
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text("Bank Email Alerts", fontWeight = FontWeight.Bold)
+                    Text(
+                        "Read credit & debit bank emails from Gmail, Outlook, Yahoo & Samsung Email",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+                Switch(
+                    checked = settings.emailAlertsEnabled,
+                    onCheckedChange = { viewModel.updateEmailAlerts(it) },
+                    modifier = Modifier.testTag("switch_email_alerts")
+                )
+            }
+
+            AnimatedVisibility(visible = settings.emailAlertsEnabled) {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(start = 12.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text("Speak Email Debits / Deductions", fontWeight = FontWeight.SemiBold, style = MaterialTheme.typography.bodyMedium)
+                            Text(
+                                "Announce when money is deducted in bank emails (won't affect received total)",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                        Switch(
+                            checked = settings.debitEmailAlertsEnabled,
+                            onCheckedChange = { viewModel.updateDebitEmailAlerts(it) },
+                            modifier = Modifier.testTag("switch_debit_email_alerts")
+                        )
+                    }
+                }
             }
 
             HorizontalDivider()

@@ -1,7 +1,10 @@
 package com.example.presentation.screens.kiosk
 
 import android.app.Activity
+import android.content.Intent
+import android.content.IntentFilter
 import android.graphics.Bitmap
+import android.os.BatteryManager
 import android.view.WindowManager
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
@@ -19,6 +22,7 @@ import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -31,9 +35,13 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.VolumeUp
 import androidx.compose.material.icons.filled.BatteryChargingFull
+import androidx.compose.material.icons.filled.BatteryStd
 import androidx.compose.material.icons.filled.Bluetooth
 import androidx.compose.material.icons.filled.BluetoothDisabled
+import androidx.compose.material.icons.filled.BrightnessLow
+import androidx.compose.material.icons.filled.BrightnessMedium
 import androidx.compose.material.icons.filled.QrCode
+import androidx.compose.material.icons.filled.QrCodeScanner
 import androidx.compose.material.icons.filled.Replay
 import androidx.compose.material.icons.filled.Storefront
 import androidx.compose.material3.ButtonDefaults
@@ -52,6 +60,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -74,6 +83,7 @@ import androidx.compose.ui.window.Dialog
 import androidx.core.view.WindowCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
+import com.example.domain.model.AnnouncementStatus
 import com.example.presentation.screens.home.AudioEqualizerWave
 import com.example.presentation.screens.home.HomeViewModel
 import com.example.ui.theme.LocalIsDarkTheme
@@ -88,19 +98,14 @@ import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 
-// True AMOLED Pitch-Black Palette (0x000000 keeps OLED/AMOLED subpixels completely OFF)
+// Pure Monochrome Pitch-Black AMOLED Palette (0x000000 keeps OLED/AMOLED subpixels completely OFF)
 private val AmoledBlack = Color(0xFF000000)
-private val AmoledHairline = Color(0xFF1A222D)
-private val AmoledEmeraldRim = Color(0xFF0D4A32)
-private val AmoledEmerald = Color(0xFF22C55E)
-private val AmoledEmeraldSoft = Color(0xFF4ADE80)
-private val AmoledCyan = Color(0xFF38BDF8)
-private val AmoledCyanRim = Color(0xFF0C4A6E)
-private val AmoledAmber = Color(0xFFF59E0B)
-private val AmoledAmberRim = Color(0xFF78350F)
-private val AmoledTextPrimary = Color(0xFFE5E7EB)
-private val AmoledTextMuted = Color(0xFF8B98A9)
-private val AmoledTextSubtle = Color(0xFF526071)
+private val AmoledHairline = Color(0xFF1F1F23)
+private val AmoledBorderActive = Color(0xFF3F3F46)
+private val AmoledTextPrimary = Color(0xFFF4F4F5)
+private val AmoledTextMuted = Color(0xFF71717A)
+private val AmoledTextSubtle = Color(0xFF52525B)
+private val AmoledLiveDot = Color(0xFF22C55E) // Single tiny status dot for instant live readability
 
 private enum class KioskCenterMode {
     LATEST_PAYMENT,
@@ -133,14 +138,24 @@ fun KioskScreen(
 
     var speechAction by remember { mutableStateOf(KioskSpeechAction.IDLE) }
     var centerMode by remember { mutableStateOf(KioskCenterMode.LATEST_PAYMENT) }
+    var showScannerDialog by remember { mutableStateOf(false) }
+    var ecoDimEnabled by remember { mutableStateOf(false) }
     var qrBitmap by remember { mutableStateOf<Bitmap?>(null) }
     var currentTime by remember { mutableStateOf("") }
     var isBtConnected by remember { mutableStateOf(BluetoothHelper.isBluetoothAudioConnected(context)) }
+    var batteryPercent by remember { mutableIntStateOf(-1) }
+    var isCharging by remember { mutableStateOf(false) }
+    var pixelShiftStep by remember { mutableIntStateOf(0) }
     val isSpeaking = speechAction != KioskSpeechAction.IDLE
+
+    // Subtle 0-3dp OLED burn-in protection shift pattern
+    val shiftX = when (pixelShiftStep % 4) { 1 -> 2.dp; 2 -> 0.dp; 3 -> (-2).dp; else -> 0.dp }
+    val shiftY = when (pixelShiftStep % 4) { 1 -> 1.dp; 2 -> 2.dp; 3 -> 1.dp; else -> 0.dp }
 
     // Keep screen awake AND enforce light-on-black system bar icons while in AMOLED Kiosk mode
     DisposableEffect(view, isAppDarkTheme) {
         val window = (context as? Activity)?.window
+        val originalBrightness = window?.attributes?.screenBrightness ?: WindowManager.LayoutParams.BRIGHTNESS_OVERRIDE_NONE
         window?.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         val insetsController = if (window != null && !view.isInEditMode) {
             WindowCompat.getInsetsController(window, view).apply {
@@ -151,6 +166,11 @@ fun KioskScreen(
 
         onDispose {
             window?.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+            window?.let { w ->
+                val attrs = w.attributes
+                attrs.screenBrightness = originalBrightness
+                w.attributes = attrs
+            }
             insetsController?.apply {
                 isAppearanceLightStatusBars = !isAppDarkTheme
                 isAppearanceLightNavigationBars = !isAppDarkTheme
@@ -158,12 +178,42 @@ fun KioskScreen(
         }
     }
 
-    // Live clock & Bluetooth audio status ticker
+    // Apply Eco Dim brightness cleanly (lowers screen power while keeping audio active)
+    LaunchedEffect(ecoDimEnabled) {
+        val window = (context as? Activity)?.window ?: return@LaunchedEffect
+        val attrs = window.attributes
+        attrs.screenBrightness = if (ecoDimEnabled) 0.14f else WindowManager.LayoutParams.BRIGHTNESS_OVERRIDE_NONE
+        window.attributes = attrs
+    }
+
+    // Live clock, battery %, Bluetooth status, and subtle OLED pixel-shift ticker
     LaunchedEffect(Unit) {
         val timeFormat = SimpleDateFormat("hh:mm:ss a • EEE, dd MMM", Locale.getDefault())
+        var tick = 0
         while (true) {
             currentTime = timeFormat.format(Date())
-            isBtConnected = BluetoothHelper.isBluetoothAudioConnected(context)
+            if (tick % 3 == 0) {
+                isBtConnected = BluetoothHelper.isBluetoothAudioConnected(context)
+            }
+            if (tick % 15 == 0) {
+                val batteryStatus = runCatching {
+                    context.registerReceiver(null, IntentFilter(Intent.ACTION_BATTERY_CHANGED))
+                }.getOrNull()
+                if (batteryStatus != null) {
+                    val level = batteryStatus.getIntExtra(BatteryManager.EXTRA_LEVEL, -1)
+                    val scale = batteryStatus.getIntExtra(BatteryManager.EXTRA_SCALE, -1)
+                    if (level >= 0 && scale > 0) {
+                        batteryPercent = (level * 100) / scale
+                    }
+                    val status = batteryStatus.getIntExtra(BatteryManager.EXTRA_STATUS, -1)
+                    isCharging = status == BatteryManager.BATTERY_STATUS_CHARGING ||
+                        status == BatteryManager.BATTERY_STATUS_FULL
+                }
+            }
+            if (tick % 60 == 0 && tick > 0) {
+                pixelShiftStep = (pixelShiftStep + 1) % 4
+            }
+            tick++
             delay(1000)
         }
     }
@@ -182,7 +232,7 @@ fun KioskScreen(
         }
     }
 
-    val latestTx = uiState.recentTransactions.firstOrNull { it.status == "ANNOUNCED" }
+    val latestTx = uiState.recentTransactions.firstOrNull { it.status == AnnouncementStatus.ANNOUNCED.name }
     val batteryNoticeState = when {
         !uiState.isLoaded -> KioskBatteryNoticeState.PENDING_SETTINGS
         !uiState.appSettings.hasSeenKioskBatteryNotice -> KioskBatteryNoticeState.VISIBLE
@@ -192,6 +242,12 @@ fun KioskScreen(
     if (batteryNoticeState == KioskBatteryNoticeState.VISIBLE) {
         KioskBatteryNoticeDialog(
             onDismiss = { viewModel.markKioskBatteryNoticeSeen() }
+        )
+    }
+
+    if (showScannerDialog) {
+        KioskQrScannerDialog(
+            onDismiss = { showScannerDialog = false }
         )
     }
 
@@ -223,12 +279,12 @@ fun KioskScreen(
                             ) {
                                 Box(
                                     modifier = Modifier
-                                        .size(8.dp)
+                                        .size(7.dp)
                                         .clip(CircleShape)
-                                        .background(AmoledEmerald)
+                                        .background(AmoledLiveDot)
                                 )
                                 Text(
-                                    text = "Countertop Terminal",
+                                    text = "Kiosk Stand",
                                     fontWeight = FontWeight.Bold,
                                     style = MaterialTheme.typography.titleMedium,
                                     color = AmoledTextPrimary,
@@ -237,45 +293,40 @@ fun KioskScreen(
                                 )
                             }
                             Text(
-                                text = "AMOLED PITCH-BLACK • ECO",
+                                text = "PITCH-BLACK OLED",
                                 color = AmoledTextSubtle,
                                 fontSize = 10.sp,
-                                fontWeight = FontWeight.Bold,
+                                fontWeight = FontWeight.SemiBold,
                                 letterSpacing = 0.8.sp
                             )
                         }
                     },
                     actions = {
-                        // Outlined AMOLED Bluetooth Status Pill (0% background fill)
-                        Surface(
-                            shape = RoundedCornerShape(12.dp),
-                            color = AmoledBlack,
-                            border = BorderStroke(
-                                1.dp,
-                                if (isBtConnected) AmoledEmeraldRim else AmoledHairline
-                            ),
-                            modifier = Modifier.padding(end = 6.dp)
+                        // Eco Dim Toggle (saves even more battery on long shifts)
+                        IconButton(
+                            onClick = { ecoDimEnabled = !ecoDimEnabled },
+                            modifier = Modifier.testTag("kiosk_eco_dim_btn")
                         ) {
-                            Row(
-                                modifier = Modifier.padding(horizontal = 9.dp, vertical = 5.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(4.dp)
-                            ) {
-                                Icon(
-                                    if (isBtConnected) Icons.Default.Bluetooth else Icons.Default.BluetoothDisabled,
-                                    contentDescription = if (isBtConnected) "Bluetooth audio active" else "Phone speaker active",
-                                    tint = if (isBtConnected) AmoledEmeraldSoft else AmoledTextMuted,
-                                    modifier = Modifier.size(14.dp)
-                                )
-                                Text(
-                                    text = if (isBtConnected) "BT Speaker" else "Phone Audio",
-                                    color = if (isBtConnected) AmoledEmeraldSoft else AmoledTextMuted,
-                                    fontSize = 11.sp,
-                                    fontWeight = FontWeight.SemiBold
-                                )
-                            }
+                            Icon(
+                                imageVector = if (ecoDimEnabled) Icons.Default.BrightnessLow else Icons.Default.BrightnessMedium,
+                                contentDescription = if (ecoDimEnabled) "Disable eco dim" else "Enable eco dim",
+                                tint = if (ecoDimEnabled) AmoledTextMuted else AmoledTextPrimary
+                            )
                         }
 
+                        // Built-in QR Scanner shortcut in top bar
+                        IconButton(
+                            onClick = { showScannerDialog = true },
+                            modifier = Modifier.testTag("kiosk_top_scan_btn")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.QrCodeScanner,
+                                contentDescription = "Scan QR code",
+                                tint = AmoledTextPrimary
+                            )
+                        }
+
+                        // Show Shop QR toggle when merchant UPI ID is configured
                         if (uiState.appSettings.shopUpiId.isNotBlank()) {
                             IconButton(
                                 onClick = {
@@ -288,9 +339,9 @@ fun KioskScreen(
                                 modifier = Modifier.testTag("kiosk_qr_toggle_btn")
                             ) {
                                 Icon(
-                                    Icons.Default.QrCode,
+                                    imageVector = Icons.Default.QrCode,
                                     contentDescription = if (centerMode == KioskCenterMode.QR_COUNTER) "Show Latest Payment" else "Show Shop QR",
-                                    tint = if (centerMode == KioskCenterMode.QR_COUNTER) AmoledCyan else AmoledTextPrimary
+                                    tint = if (centerMode == KioskCenterMode.QR_COUNTER) AmoledTextPrimary else AmoledTextMuted
                                 )
                             }
                         }
@@ -305,49 +356,108 @@ fun KioskScreen(
                 .fillMaxSize()
                 .background(AmoledBlack)
                 .padding(padding)
+                .offset(x = shiftX, y = shiftY)
                 .padding(horizontal = 16.dp, vertical = 12.dp)
                 .verticalScroll(rememberScrollState()),
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.SpaceBetween
         ) {
-            // Top Status Strip: Shop Identity + Live Clock
+            // Minimal Monochrome Status Strip: Shop + Audio + Battery %
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
                     .widthIn(max = 560.dp),
                 horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.spacedBy(6.dp)
+                verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                Surface(
-                    shape = RoundedCornerShape(999.dp),
-                    color = AmoledBlack,
-                    border = BorderStroke(1.dp, AmoledHairline)
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Row(
-                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 5.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    Surface(
+                        shape = RoundedCornerShape(999.dp),
+                        color = AmoledBlack,
+                        border = BorderStroke(1.dp, AmoledHairline)
                     ) {
-                        Icon(
-                            imageVector = Icons.Default.Storefront,
-                            contentDescription = null,
-                            tint = AmoledEmerald,
-                            modifier = Modifier.size(14.dp)
-                        )
-                        Text(
-                            text = uiState.appSettings.shopName.ifBlank { "My Shop" },
-                            color = AmoledTextPrimary,
-                            fontSize = 12.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
+                        Row(
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 5.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.Storefront,
+                                contentDescription = null,
+                                tint = AmoledTextMuted,
+                                modifier = Modifier.size(13.dp)
+                            )
+                            Text(
+                                text = uiState.appSettings.shopName.ifBlank { "My Shop" },
+                                color = AmoledTextPrimary,
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                    }
+
+                    Surface(
+                        shape = RoundedCornerShape(999.dp),
+                        color = AmoledBlack,
+                        border = BorderStroke(1.dp, AmoledHairline)
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            Icon(
+                                imageVector = if (isBtConnected) Icons.Default.Bluetooth else Icons.Default.BluetoothDisabled,
+                                contentDescription = if (isBtConnected) "Bluetooth speaker connected" else "Phone speaker active",
+                                tint = if (isBtConnected) AmoledTextPrimary else AmoledTextMuted,
+                                modifier = Modifier.size(13.dp)
+                            )
+                            Text(
+                                text = if (isBtConnected) "BT" else "Speaker",
+                                color = if (isBtConnected) AmoledTextPrimary else AmoledTextMuted,
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.Medium
+                            )
+                        }
+                    }
+
+                    if (batteryPercent >= 0) {
+                        Surface(
+                            shape = RoundedCornerShape(999.dp),
+                            color = AmoledBlack,
+                            border = BorderStroke(1.dp, AmoledHairline)
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(3.dp)
+                            ) {
+                                Icon(
+                                    imageVector = if (isCharging) Icons.Default.BatteryChargingFull else Icons.Default.BatteryStd,
+                                    contentDescription = if (isCharging) "Battery charging" else "Battery level",
+                                    tint = AmoledTextMuted,
+                                    modifier = Modifier.size(13.dp)
+                                )
+                                Text(
+                                    text = "$batteryPercent%",
+                                    color = AmoledTextMuted,
+                                    fontSize = 11.sp,
+                                    fontWeight = FontWeight.Medium,
+                                    fontFamily = FontFamily.Monospace
+                                )
+                            }
+                        }
                     }
                 }
 
                 Text(
                     text = currentTime,
-                    color = AmoledTextMuted,
+                    color = AmoledTextSubtle,
                     style = MaterialTheme.typography.bodySmall,
                     fontWeight = FontWeight.Medium,
                     fontFamily = FontFamily.Monospace
@@ -356,7 +466,7 @@ fun KioskScreen(
 
             Spacer(Modifier.height(12.dp))
 
-            // Center Display: Either AMOLED Compact QR Card OR Pitch-Black Latest Payment Hero
+            // Center Display: Pure Pitch-Black Monochrome Payment Hero or Compact Shop QR
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -396,7 +506,7 @@ fun KioskScreen(
                                 fontFamily = FontFamily.Monospace
                             )
                             Spacer(Modifier.height(4.dp))
-                            // Tight quiet-zone ONLY around the QR code so ~85% of pixels remain #000000
+                            // Tight quiet-zone ONLY around the QR code so ~85% of pixels stay #000000
                             qrBitmap?.let { bmp ->
                                 Box(
                                     modifier = Modifier
@@ -414,8 +524,8 @@ fun KioskScreen(
                             Spacer(Modifier.height(4.dp))
                             Text(
                                 text = "Scan with PhonePe, GPay, Paytm, BHIM",
-                                color = AmoledEmeraldSoft,
-                                fontWeight = FontWeight.SemiBold,
+                                color = AmoledTextMuted,
+                                fontWeight = FontWeight.Medium,
                                 fontSize = 12.sp
                             )
                         }
@@ -433,15 +543,12 @@ fun KioskScreen(
                             .testTag("kiosk_payment_card"),
                         shape = RoundedCornerShape(28.dp),
                         color = AmoledBlack,
-                        border = BorderStroke(
-                            width = 1.dp,
-                            color = if (latestTx != null) AmoledEmeraldRim else AmoledHairline
-                        )
+                        border = BorderStroke(1.dp, AmoledHairline)
                     ) {
                         Column(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .padding(horizontal = 24.dp, vertical = 28.dp),
+                                .padding(horizontal = 24.dp, vertical = 32.dp),
                             horizontalAlignment = Alignment.CenterHorizontally,
                             verticalArrangement = Arrangement.spacedBy(14.dp)
                         ) {
@@ -453,53 +560,46 @@ fun KioskScreen(
                                     modifier = Modifier
                                         .size(6.dp)
                                         .clip(CircleShape)
-                                        .background(if (latestTx != null) AmoledEmeraldSoft else AmoledTextSubtle)
+                                        .background(if (latestTx != null) AmoledLiveDot else AmoledTextSubtle)
                                 )
                                 Text(
                                     text = "LATEST PAYMENT RECEIVED",
-                                    color = if (latestTx != null) AmoledEmeraldSoft else AmoledTextMuted,
-                                    fontWeight = FontWeight.Bold,
-                                    fontSize = 12.sp,
-                                    letterSpacing = 1.2.sp
+                                    color = AmoledTextMuted,
+                                    fontWeight = FontWeight.SemiBold,
+                                    fontSize = 11.sp,
+                                    letterSpacing = 1.4.sp
                                 )
                                 if (isSpeaking) {
-                                    AudioEqualizerWave(isPlaying = true, tintColor = AmoledEmeraldSoft)
+                                    AudioEqualizerWave(isPlaying = true, tintColor = AmoledTextPrimary)
                                 }
                             }
 
                             if (latestTx != null) {
                                 Text(
                                     text = "₹${String.format(Locale.US, "%,.2f", latestTx.amount)}",
-                                    color = AmoledEmerald,
+                                    color = AmoledTextPrimary,
                                     fontWeight = FontWeight.Black,
-                                    fontSize = 50.sp,
+                                    fontSize = 54.sp,
                                     fontFamily = FontFamily.SansSerif
                                 )
 
                                 latestTx.payerName?.takeIf { it.isNotBlank() }?.let { name ->
-                                    Surface(
-                                        shape = RoundedCornerShape(12.dp),
-                                        color = AmoledBlack,
-                                        border = BorderStroke(1.dp, Color(0xFF134E4A))
-                                    ) {
-                                        Text(
-                                            text = "From: $name",
-                                            color = Color(0xFF2DD4BF),
-                                            fontWeight = FontWeight.Bold,
-                                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp),
-                                            style = MaterialTheme.typography.titleMedium
-                                        )
-                                    }
+                                    Text(
+                                        text = name,
+                                        color = AmoledTextMuted,
+                                        fontWeight = FontWeight.SemiBold,
+                                        style = MaterialTheme.typography.titleMedium
+                                    )
                                 }
 
                                 Row(
-                                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
                                     verticalAlignment = Alignment.CenterVertically
                                 ) {
                                     Text(
-                                        text = "Via ${latestTx.sourceAppName}",
-                                        color = AmoledTextMuted,
-                                        fontSize = 13.sp,
+                                        text = latestTx.sourceAppName,
+                                        color = AmoledTextSubtle,
+                                        fontSize = 12.sp,
                                         fontWeight = FontWeight.Medium
                                     )
                                     latestTx.refId?.takeIf { it.isNotBlank() }?.let { ref ->
@@ -509,7 +609,7 @@ fun KioskScreen(
                                             fontSize = 12.sp
                                         )
                                         Text(
-                                            text = "UTR: $ref",
+                                            text = "UTR $ref",
                                             color = AmoledTextSubtle,
                                             fontSize = 11.sp,
                                             fontFamily = FontFamily.Monospace
@@ -518,18 +618,18 @@ fun KioskScreen(
                                 }
                             } else {
                                 Text(
-                                    text = "₹ 0.00",
-                                    color = Color(0xFF334155),
+                                    text = "₹0.00",
+                                    color = Color(0xFF27272A),
                                     fontWeight = FontWeight.Bold,
-                                    fontSize = 46.sp
+                                    fontSize = 50.sp
                                 )
                                 Text(
-                                    text = "Waiting for incoming payment...",
+                                    text = "Waiting for incoming payment",
                                     color = AmoledTextMuted,
                                     style = MaterialTheme.typography.bodyMedium
                                 )
                                 Text(
-                                    text = "Pixels kept pitch-black to save OLED battery",
+                                    text = "Pixels kept #000000 pitch-black to save battery",
                                     color = AmoledTextSubtle,
                                     fontSize = 11.sp
                                 )
@@ -541,7 +641,7 @@ fun KioskScreen(
 
             Spacer(Modifier.height(12.dp))
 
-            // Bottom Section: AMOLED Day Summary Bar & Outlined Pitch-Black Action Buttons
+            // Bottom Section: Pure Monochrome Summary Bar + Action Buttons (Replay, Report, Scan QR)
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -564,38 +664,38 @@ fun KioskScreen(
                         Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                             Text(
                                 text = "TODAY'S TOTAL",
-                                color = AmoledTextMuted,
-                                fontSize = 11.sp,
+                                color = AmoledTextSubtle,
+                                fontSize = 10.sp,
                                 fontWeight = FontWeight.Bold,
-                                letterSpacing = 0.8.sp
+                                letterSpacing = 1.sp
                             )
                             Text(
                                 text = "₹${String.format(Locale.US, "%,.2f", uiState.todayTotalAmount)}",
                                 color = AmoledTextPrimary,
-                                fontWeight = FontWeight.ExtraBold,
+                                fontWeight = FontWeight.Bold,
                                 style = MaterialTheme.typography.titleLarge
                             )
                         }
                         Surface(
                             shape = RoundedCornerShape(12.dp),
                             color = AmoledBlack,
-                            border = BorderStroke(1.dp, AmoledCyanRim)
+                            border = BorderStroke(1.dp, AmoledHairline)
                         ) {
                             Text(
                                 text = "${uiState.todayTransactionCount} Payments",
-                                color = AmoledCyan,
-                                fontWeight = FontWeight.Bold,
+                                color = AmoledTextMuted,
+                                fontWeight = FontWeight.SemiBold,
                                 modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
-                                fontSize = 13.sp
+                                fontSize = 12.sp
                             )
                         }
                     }
                 }
 
-                // Action Buttons: Pure Black fill with high-contrast AMOLED rims
+                // Pure Pitch-Black Outlined Action Buttons (Replay • Day Report • Scan)
                 Row(
                     modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     val replayEnabled = latestTx != null && !isSpeaking
                     OutlinedButton(
@@ -613,16 +713,16 @@ fun KioskScreen(
                         },
                         modifier = Modifier
                             .weight(1f)
-                            .height(54.dp)
+                            .height(52.dp)
                             .testTag("kiosk_replay_btn"),
-                        shape = RoundedCornerShape(16.dp),
+                        shape = RoundedCornerShape(14.dp),
                         border = BorderStroke(
-                            width = 1.5.dp,
-                            color = if (replayEnabled) AmoledEmerald else AmoledHairline
+                            width = 1.dp,
+                            color = if (replayEnabled) AmoledBorderActive else AmoledHairline
                         ),
                         colors = ButtonDefaults.outlinedButtonColors(
                             containerColor = AmoledBlack,
-                            contentColor = AmoledEmeraldSoft,
+                            contentColor = AmoledTextPrimary,
                             disabledContainerColor = AmoledBlack,
                             disabledContentColor = AmoledTextSubtle
                         ),
@@ -631,13 +731,13 @@ fun KioskScreen(
                         Icon(
                             Icons.Default.Replay,
                             contentDescription = null,
-                            modifier = Modifier.size(18.dp)
+                            modifier = Modifier.size(16.dp)
                         )
-                        Spacer(Modifier.width(6.dp))
+                        Spacer(Modifier.width(5.dp))
                         Text(
                             text = "Replay",
-                            fontWeight = FontWeight.Bold,
-                            fontSize = 15.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            fontSize = 13.sp,
                             maxLines = 1
                         )
                     }
@@ -661,16 +761,16 @@ fun KioskScreen(
                         },
                         modifier = Modifier
                             .weight(1f)
-                            .height(54.dp)
+                            .height(52.dp)
                             .testTag("kiosk_day_report_btn"),
-                        shape = RoundedCornerShape(16.dp),
+                        shape = RoundedCornerShape(14.dp),
                         border = BorderStroke(
-                            width = 1.5.dp,
-                            color = if (!isSpeaking) AmoledCyan else AmoledHairline
+                            width = 1.dp,
+                            color = if (!isSpeaking) AmoledBorderActive else AmoledHairline
                         ),
                         colors = ButtonDefaults.outlinedButtonColors(
                             containerColor = AmoledBlack,
-                            contentColor = AmoledCyan,
+                            contentColor = AmoledTextPrimary,
                             disabledContainerColor = AmoledBlack,
                             disabledContentColor = AmoledTextSubtle
                         ),
@@ -679,13 +779,40 @@ fun KioskScreen(
                         Icon(
                             Icons.AutoMirrored.Filled.VolumeUp,
                             contentDescription = null,
-                            modifier = Modifier.size(18.dp)
+                            modifier = Modifier.size(16.dp)
                         )
-                        Spacer(Modifier.width(6.dp))
+                        Spacer(Modifier.width(5.dp))
                         Text(
-                            text = "Day Report",
-                            fontWeight = FontWeight.Bold,
-                            fontSize = 14.sp,
+                            text = "Report",
+                            fontWeight = FontWeight.SemiBold,
+                            fontSize = 13.sp,
+                            maxLines = 1
+                        )
+                    }
+
+                    OutlinedButton(
+                        onClick = { showScannerDialog = true },
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(52.dp)
+                            .testTag("kiosk_scan_qr_btn"),
+                        shape = RoundedCornerShape(14.dp),
+                        border = BorderStroke(1.dp, AmoledBorderActive),
+                        colors = ButtonDefaults.outlinedButtonColors(
+                            containerColor = AmoledBlack,
+                            contentColor = AmoledTextPrimary
+                        )
+                    ) {
+                        Icon(
+                            Icons.Default.QrCodeScanner,
+                            contentDescription = null,
+                            modifier = Modifier.size(16.dp)
+                        )
+                        Spacer(Modifier.width(5.dp))
+                        Text(
+                            text = "Scan",
+                            fontWeight = FontWeight.SemiBold,
+                            fontSize = 13.sp,
                             maxLines = 1
                         )
                     }
@@ -706,7 +833,7 @@ private fun KioskBatteryNoticeDialog(
                 .testTag("kiosk_battery_warning_dialog"),
             shape = RoundedCornerShape(24.dp),
             color = AmoledBlack,
-            border = BorderStroke(1.dp, AmoledAmberRim)
+            border = BorderStroke(1.dp, AmoledBorderActive)
         ) {
             Column(
                 modifier = Modifier
@@ -719,28 +846,28 @@ private fun KioskBatteryNoticeDialog(
                     modifier = Modifier
                         .size(48.dp)
                         .clip(CircleShape)
-                        .border(1.dp, AmoledAmberRim, CircleShape)
+                        .border(1.dp, AmoledBorderActive, CircleShape)
                         .background(AmoledBlack),
                     contentAlignment = Alignment.Center
                 ) {
                     Icon(
                         imageVector = Icons.Default.BatteryChargingFull,
                         contentDescription = null,
-                        tint = AmoledAmber,
+                        tint = AmoledTextPrimary,
                         modifier = Modifier.size(24.dp)
                     )
                 }
 
                 Text(
-                    text = "AMOLED Battery-Saver Display",
+                    text = "Pitch-Black AMOLED Mode",
                     color = AmoledTextPrimary,
                     style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.ExtraBold,
+                    fontWeight = FontWeight.Bold,
                     textAlign = TextAlign.Center
                 )
 
                 Text(
-                    text = "Kiosk Stand keeps your display awake using true pitch-black (#000000) pixels so AMOLED & OLED screens stay cool and save battery.",
+                    text = "Kiosk Stand uses pure #000000 monochrome pixels so AMOLED/OLED screens turn off unused pixels and save maximum battery.",
                     color = AmoledTextMuted,
                     style = MaterialTheme.typography.bodySmall,
                     textAlign = TextAlign.Center
@@ -749,12 +876,12 @@ private fun KioskBatteryNoticeDialog(
                 Surface(
                     shape = RoundedCornerShape(14.dp),
                     color = AmoledBlack,
-                    border = BorderStroke(1.dp, AmoledAmberRim),
+                    border = BorderStroke(1.dp, AmoledHairline),
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     Text(
-                        text = "Tip for Non-AMOLED / LCD phones: If your screen is not AMOLED or OLED, keeping the display on continuously will still use battery — lower brightness or plug in a charger during long shifts.",
-                        color = AmoledAmber,
+                        text = "Tip: Use the Eco Dim button at the top bar during long shifts, or plug in a charger on LCD phones.",
+                        color = AmoledTextMuted,
                         fontSize = 12.sp,
                         lineHeight = 17.sp,
                         modifier = Modifier.padding(12.dp)
@@ -768,10 +895,10 @@ private fun KioskBatteryNoticeDialog(
                         .height(48.dp)
                         .testTag("kiosk_battery_warning_confirm_btn"),
                     shape = RoundedCornerShape(14.dp),
-                    border = BorderStroke(1.5.dp, AmoledEmerald),
+                    border = BorderStroke(1.dp, AmoledTextPrimary),
                     colors = ButtonDefaults.outlinedButtonColors(
                         containerColor = AmoledBlack,
-                        contentColor = AmoledEmeraldSoft
+                        contentColor = AmoledTextPrimary
                     )
                 ) {
                     Text(

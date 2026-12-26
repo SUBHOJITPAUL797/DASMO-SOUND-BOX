@@ -55,4 +55,6 @@ object PreferencesKeys {
     val HAS_SEEN_KIOSK_BATTERY_NOTICE = booleanPreferencesKey("has_seen_kiosk_battery_notice")
     val VOICE_EFFECT_MODE = stringPreferencesKey("voice_effect_mode")
     val TTS_ENGINE_PACKAGE = stringPreferencesKey("tts_engine_package")
+    val EMAIL_ALERTS_ENABLED = booleanPreferencesKey("email_alerts_enabled")
+    val DEBIT_EMAIL_ALERTS_ENABLED = booleanPreferencesKey("debit_email_alerts_enabled")
 }

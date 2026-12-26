@@ -249,30 +249,18 @@ fun ThreeDActionButton(
 }
 
 /**
- * 3D Floating Bobbing Container for 3D hero illustrations & orbs.
+ * Grounded, stationary 3D object container for crisp Uber-grade 3D hero illustrations & orbs.
+ * Zero continuous bobbing/oscillation for calm polish and lower battery usage.
  */
 @Composable
 fun Floating3DObjectBox(
     modifier: Modifier = Modifier,
-    bobDistanceDp: Float = 5f,
-    durationMs: Int = 2600,
+    @Suppress("UNUSED_PARAMETER") bobDistanceDp: Float = 0f,
+    @Suppress("UNUSED_PARAMETER") durationMs: Int = 0,
     content: @Composable BoxScope.() -> Unit
 ) {
-    val infiniteTransition = rememberInfiniteTransition(label = "float3d")
-    val dy by infiniteTransition.animateFloat(
-        initialValue = -bobDistanceDp,
-        targetValue = bobDistanceDp,
-        animationSpec = infiniteRepeatable(
-            animation = tween(durationMs, easing = FastOutSlowInEasing),
-            repeatMode = RepeatMode.Reverse
-        ),
-        label = "floatY"
-    )
-
     Box(
-        modifier = modifier.graphicsLayer {
-            translationY = dy
-        },
+        modifier = modifier,
         contentAlignment = Alignment.Center,
         content = content
     )

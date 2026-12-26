@@ -79,6 +79,7 @@ import java.util.Locale
 private enum class HistoryFilter(val label: String) {
     ALL("All"),
     ANNOUNCED("Announced"),
+    DEBITED("Debited"),
     SKIPPED("Skipped")
 }
 
@@ -101,7 +102,9 @@ fun HistoryScreen(viewModel: HistoryViewModel = viewModel()) {
             val matchesFilter = when (selectedFilter) {
                 HistoryFilter.ALL -> true
                 HistoryFilter.ANNOUNCED -> tx.status == AnnouncementStatus.ANNOUNCED.name
-                HistoryFilter.SKIPPED -> tx.status != AnnouncementStatus.ANNOUNCED.name
+                HistoryFilter.DEBITED -> tx.status == AnnouncementStatus.DEBIT_ALERT.name
+                HistoryFilter.SKIPPED -> tx.status != AnnouncementStatus.ANNOUNCED.name &&
+                    tx.status != AnnouncementStatus.DEBIT_ALERT.name
             }
             val matchesQuery = q.isEmpty() ||
                 (tx.payerName?.lowercase()?.contains(q) == true) ||

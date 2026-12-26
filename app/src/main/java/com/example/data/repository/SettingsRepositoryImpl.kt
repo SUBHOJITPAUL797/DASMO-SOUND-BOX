@@ -85,7 +85,9 @@ class SettingsRepositoryImpl(private val context: Context) : SettingsRepository 
             voiceEffectMode = com.example.util.VoiceEffectMode.fromId(
                 preferences[PreferencesKeys.VOICE_EFFECT_MODE]
             ).id,
-            ttsEnginePackage = preferences[PreferencesKeys.TTS_ENGINE_PACKAGE] ?: ""
+            ttsEnginePackage = preferences[PreferencesKeys.TTS_ENGINE_PACKAGE] ?: "",
+            emailAlertsEnabled = preferences[PreferencesKeys.EMAIL_ALERTS_ENABLED] ?: true,
+            debitEmailAlertsEnabled = preferences[PreferencesKeys.DEBIT_EMAIL_ALERTS_ENABLED] ?: true
         )
     }
 
@@ -139,6 +141,8 @@ class SettingsRepositoryImpl(private val context: Context) : SettingsRepository 
             preferences[PreferencesKeys.HAS_SEEN_KIOSK_BATTERY_NOTICE] = updated.hasSeenKioskBatteryNotice
             preferences[PreferencesKeys.VOICE_EFFECT_MODE] = updated.voiceEffectMode
             preferences[PreferencesKeys.TTS_ENGINE_PACKAGE] = updated.ttsEnginePackage
+            preferences[PreferencesKeys.EMAIL_ALERTS_ENABLED] = updated.emailAlertsEnabled
+            preferences[PreferencesKeys.DEBIT_EMAIL_ALERTS_ENABLED] = updated.debitEmailAlertsEnabled
             _cachedSettings.value = updated
         }
     }

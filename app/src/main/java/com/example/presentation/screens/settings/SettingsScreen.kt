@@ -1,7 +1,12 @@
 package com.example.presentation.screens.settings
 
 import android.widget.Toast
-import androidx.compose.animation.AnimatedVisibility
+import androidx.activity.compose.BackHandler
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -17,23 +22,27 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.LazyRow
-import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Tune
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TopAppBar
+import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
@@ -45,19 +54,25 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
+import com.example.BuildConfig
 import com.example.di.AppModule
 import com.example.service.SoundBoxForegroundService
+import com.example.ui.components.LivePulseBeacon
+import com.example.ui.components.StatusPillBadge
 import com.example.ui.theme.AppSemanticColors
 import com.example.util.PermissionHelper
+import com.example.util.VoiceEffectMode
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.emptyFlow
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun SettingsScreen(
     viewModel: SettingsViewModel = viewModel(),
@@ -82,14 +97,10 @@ fun SettingsScreen(
         .collectAsState(initial = 0)
 
     var selectedCategory by remember { mutableStateOf<SettingsCategory?>(null) }
-    val expandedState = remember {
-        mutableStateMapOf(
-            SettingsCategory.SHOP to true,
-            SettingsCategory.VOICE to true,
-            SettingsCategory.DETECTION to true,
-            SettingsCategory.SECURITY to true,
-            SettingsCategory.SYSTEM to true
-        )
+
+    // Return cleanly to the Settings hub when user presses hardware/gesture Back inside a category
+    if (selectedCategory != null) {
+        BackHandler { selectedCategory = null }
     }
 
     var testSampleText by remember { mutableStateOf("Paytm par 100 rupees received. Thank you!") }
@@ -227,233 +238,402 @@ fun SettingsScreen(
         )
     }
 
-    val visibleCategories = remember(selectedCategory) {
-        selectedCategory?.let { listOf(it) } ?: SettingsCategory.entries
+    val currentLangShort = remember(settings.language, languages) {
+        languages.find { it.first == settings.language }?.second?.substringBefore(" (") ?: settings.language
     }
 
-    Scaffold(
-        contentWindowInsets = WindowInsets(0, 0, 0, 0),
-        containerColor = MaterialTheme.colorScheme.background
-    ) { innerPadding ->
-        LazyColumn(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(innerPadding)
-                .background(MaterialTheme.colorScheme.background),
-            contentPadding = PaddingValues(16.dp),
-            verticalArrangement = Arrangement.spacedBy(14.dp)
-        ) {
-            // Top Title Header
-            item {
-                Column(modifier = Modifier.fillMaxWidth()) {
-                    Text(
-                        text = "Settings & Voice Studio",
-                        style = MaterialTheme.typography.headlineMedium,
-                        fontWeight = FontWeight.ExtraBold,
-                        color = MaterialTheme.colorScheme.onBackground
-                    )
-                    Text(
-                        text = "Organized by category for quick store & audio setup",
-                        style = MaterialTheme.typography.labelMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                }
-            }
+    val activeEffectLabel = remember(settings.voiceEffectMode) {
+        VoiceEffectMode.fromId(settings.voiceEffectMode).label
+    }
 
-            // Category Filter Chip Strip (All + 5 Categories)
-            item {
-                LazyRow(
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    contentPadding = PaddingValues(vertical = 2.dp)
+    AnimatedContent(
+        targetState = selectedCategory,
+        transitionSpec = { fadeIn() togetherWith fadeOut() },
+        label = "settings_navigation"
+    ) { activeCat ->
+        if (activeCat == null) {
+            // CLEAN UBER-STYLE SETTINGS HUB
+            Scaffold(
+                contentWindowInsets = WindowInsets(0, 0, 0, 0),
+                containerColor = MaterialTheme.colorScheme.background
+            ) { innerPadding ->
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .padding(innerPadding)
+                        .background(MaterialTheme.colorScheme.background),
+                    contentAlignment = Alignment.TopCenter
                 ) {
-                    item {
-                        val isAllSelected = selectedCategory == null
-                        CategoryFilterPill(
-                            label = "All Categories",
-                            icon = Icons.Default.Tune,
-                            selected = isAllSelected,
-                            onClick = { selectedCategory = null },
-                            testTag = "settings_cat_all"
-                        )
-                    }
-                    items(SettingsCategory.entries) { category ->
-                        CategoryFilterPill(
-                            label = category.shortLabel,
-                            icon = category.icon,
-                            selected = selectedCategory == category,
-                            onClick = {
-                                selectedCategory = category
-                                expandedState[category] = true
-                            },
-                            testTag = "settings_cat_${category.name.lowercase()}"
-                        )
-                    }
-                }
-            }
-
-            // Organized Category Sections
-            items(visibleCategories, key = { it.name }) { category ->
-                val showChevron = selectedCategory == null
-                val isExpanded = if (selectedCategory != null) true else (expandedState[category] ?: true)
-
-                val (accentColor, badgeText) = when (category) {
-                    SettingsCategory.SHOP -> AppSemanticColors.indigoText to
-                        settings.shopName.ifBlank { "My Shop" }.take(14)
-                    SettingsCategory.VOICE -> AppSemanticColors.emeraldText to
-                        settings.language.uppercase()
-                    SettingsCategory.DETECTION -> AppSemanticColors.amberText to
-                        if (settings.notificationDetectionEnabled || settings.smsDetectionEnabled) "ACTIVE" else "PAUSED"
-                    SettingsCategory.SECURITY -> (
-                        if (intruderCount > 0) AppSemanticColors.coralText else AppSemanticColors.indigoText
-                    ) to (
-                        if (settings.appLockEnabled) "LOCK ON" else "CONFIG"
-                    )
-                    SettingsCategory.SYSTEM -> AppSemanticColors.orangeText to
-                        when (settings.theme) {
-                            "DARK" -> "BLACK"
-                            "SYSTEM" -> "SYSTEM"
-                            else -> "WHITE"
+                    LazyColumn(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .widthIn(max = 640.dp),
+                        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 18.dp),
+                        verticalArrangement = Arrangement.spacedBy(16.dp)
+                    ) {
+                        // Crisp Minimal Header
+                        item {
+                            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                Text(
+                                    text = "Settings",
+                                    style = MaterialTheme.typography.headlineMedium,
+                                    fontWeight = FontWeight.ExtraBold,
+                                    color = MaterialTheme.colorScheme.onBackground
+                                )
+                                Text(
+                                    text = "Everything neatly organized. Tap any section to customize.",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
                         }
-                }
 
-                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    SettingsCategoryHeader(
-                        category = category,
-                        accentColor = accentColor,
-                        badgeText = badgeText,
-                        isExpanded = isExpanded,
-                        showChevron = showChevron,
-                        onToggleExpand = { expandedState[category] = !isExpanded }
-                    )
-
-                    AnimatedVisibility(visible = isExpanded) {
-                        when (category) {
-                            SettingsCategory.SHOP -> {
-                                MerchantSettingsSection(
-                                    shopNameText = shopNameText,
-                                    onShopNameChange = { shopNameText = it },
-                                    shopUpiText = shopUpiText,
-                                    onShopUpiChange = { shopUpiText = it },
-                                    minAmountText = minAmountText,
-                                    onMinAmountChange = { minAmountText = it },
-                                    onSave = {
-                                        val cleanShop = shopNameText.trim().ifBlank { "My Shop" }
-                                        val cleanUpi = shopUpiText.trim()
-                                        val amt = minAmountText.toDoubleOrNull() ?: 0.0
-                                        shopNameText = cleanShop
-                                        shopUpiText = cleanUpi
-                                        lastSyncedShopName = cleanShop
-                                        lastSyncedShopUpi = cleanUpi
-                                        lastSyncedMinAmount = amt
-                                        viewModel.updateShopDetails(cleanUpi, cleanShop)
-                                        viewModel.updateMinAmountThreshold(amt)
-                                        Toast.makeText(context, "Merchant profile saved", Toast.LENGTH_SHORT).show()
+                        // Compact Live Status Strip
+                        item {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                StatusPillBadge(
+                                    text = if (settings.isEnabled) "SoundBox Live" else "Paused",
+                                    color = if (settings.isEnabled) AppSemanticColors.emeraldText else MaterialTheme.colorScheme.onSurfaceVariant,
+                                    containerColor = if (settings.isEnabled) AppSemanticColors.emeraldText.copy(alpha = 0.12f) else MaterialTheme.colorScheme.surfaceVariant,
+                                    leadingIcon = {
+                                        LivePulseBeacon(
+                                            isActive = settings.isEnabled && isServiceRunning,
+                                            activeColor = AppSemanticColors.emeraldText,
+                                            size = 6.dp
+                                        )
                                     }
                                 )
-                            }
-
-                            SettingsCategory.VOICE -> {
-                                VoiceStudioSection(
-                                    context = context,
-                                    settings = settings,
-                                    languages = languages,
-                                    availableVoices = availableVoices,
-                                    installedEngines = installedEngines,
-                                    languageVoiceStatus = languageVoiceStatus,
-                                    isPlayingPreview = isPlayingPreview,
-                                    testSampleText = testSampleText,
-                                    onTestSampleTextChange = { testSampleText = it },
-                                    viewModel = viewModel,
-                                    onNavigateToCustomMessage = onNavigateToCustomMessage
+                                StatusPillBadge(
+                                    text = currentLangShort,
+                                    color = MaterialTheme.colorScheme.primary,
+                                    containerColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.10f)
                                 )
-                            }
-
-                            SettingsCategory.DETECTION -> {
-                                DetectionReliabilitySection(
-                                    context = context,
-                                    settings = settings,
-                                    isServiceRunning = isServiceRunning,
-                                    isIgnoringBattery = isIgnoringBattery,
-                                    onServiceStarted = { isServiceRunning = true },
-                                    viewModel = viewModel
-                                )
-                            }
-
-                            SettingsCategory.SECURITY -> {
-                                SecurityPrivacySection(
-                                    settings = settings,
-                                    intruderCount = intruderCount,
-                                    onNavigateToAppLock = onNavigateToAppLock,
-                                    onNavigateToIntruderLogs = onNavigateToIntruderLogs
-                                )
-                            }
-
-                            SettingsCategory.SYSTEM -> {
-                                AppearanceAndUpdateSection(
-                                    context = context,
-                                    settings = settings,
-                                    updateState = updateState,
-                                    viewModel = viewModel
+                                StatusPillBadge(
+                                    text = if (settings.emailAlertsEnabled) "Email ON" else "Email OFF",
+                                    color = if (settings.emailAlertsEnabled) AppSemanticColors.amberText else MaterialTheme.colorScheme.onSurfaceVariant,
+                                    containerColor = if (settings.emailAlertsEnabled) AppSemanticColors.amberText.copy(alpha = 0.12f) else MaterialTheme.colorScheme.surfaceVariant
                                 )
                             }
                         }
-                    }
 
-                    Spacer(Modifier.height(2.dp))
+                        // Grouped Category List Card (Uber-style clean hierarchy)
+                        item {
+                            Text(
+                                text = "CONFIGURATION",
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.Bold,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.padding(horizontal = 4.dp)
+                            )
+                            Spacer(Modifier.height(6.dp))
+                            Surface(
+                                modifier = Modifier.fillMaxWidth(),
+                                shape = RoundedCornerShape(22.dp),
+                                color = MaterialTheme.colorScheme.surface,
+                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.45f))
+                            ) {
+                                Column {
+                                    SettingsCategory.entries.forEachIndexed { index, category ->
+                                        val (accentColor, liveSummary, pillText) = when (category) {
+                                            SettingsCategory.SHOP -> Triple(
+                                                AppSemanticColors.indigoText,
+                                                buildString {
+                                                    append(settings.shopName.ifBlank { "My Shop" })
+                                                    if (settings.minAmountThreshold > 0) {
+                                                        append(" • Min ₹${settings.minAmountThreshold.toInt()}")
+                                                    } else if (settings.shopUpiId.isNotBlank()) {
+                                                        append(" • QR Ready")
+                                                    }
+                                                },
+                                                "Profile"
+                                            )
+                                            SettingsCategory.VOICE -> Triple(
+                                                AppSemanticColors.emeraldText,
+                                                "$activeEffectLabel • $currentLangShort • Instant Speech",
+                                                if (settings.chimeEnabled) "Chime ON" else "Voice"
+                                            )
+                                            SettingsCategory.DETECTION -> {
+                                                val channels = buildList {
+                                                    if (settings.notificationDetectionEnabled) add("UPI")
+                                                    if (settings.smsDetectionEnabled) add("SMS")
+                                                    if (settings.emailAlertsEnabled) add("Email")
+                                                }.joinToString(" • ").ifEmpty { "All channels paused" }
+                                                Triple(
+                                                    AppSemanticColors.amberText,
+                                                    channels,
+                                                    if (settings.notificationDetectionEnabled || settings.smsDetectionEnabled || settings.emailAlertsEnabled) "Active" else "Off"
+                                                )
+                                            }
+                                            SettingsCategory.SECURITY -> Triple(
+                                                if (intruderCount > 0) AppSemanticColors.coralText else AppSemanticColors.indigoText,
+                                                if (settings.appLockEnabled) "App Lock enabled • ${settings.appLockType}" else "Protect your store app with PIN or Pattern",
+                                                if (intruderCount > 0) "$intruderCount Alerts" else if (settings.appLockEnabled) "Protected" else "Off"
+                                            )
+                                            SettingsCategory.SYSTEM -> {
+                                                val themeName = when (settings.theme) {
+                                                    "DARK" -> "Black Theme"
+                                                    "SYSTEM" -> "Follow System"
+                                                    else -> "White Theme"
+                                                }
+                                                Triple(
+                                                    AppSemanticColors.orangeText,
+                                                    "$themeName • v${BuildConfig.VERSION_NAME}",
+                                                    themeName.substringBefore(" ")
+                                                )
+                                            }
+                                        }
+
+                                        SettingsHubRow(
+                                            category = category,
+                                            accentColor = accentColor,
+                                            summary = liveSummary,
+                                            pillText = pillText,
+                                            onClick = { selectedCategory = category }
+                                        )
+
+                                        if (index < SettingsCategory.entries.lastIndex) {
+                                            HorizontalDivider(
+                                                modifier = Modifier.padding(start = 68.dp, end = 16.dp),
+                                                color = MaterialTheme.colorScheme.outline.copy(alpha = 0.25f)
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+
+                        // Account & Share Section
+                        item {
+                            Text(
+                                text = "ACCOUNT & SHARING",
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.Bold,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.padding(horizontal = 4.dp)
+                            )
+                            Spacer(Modifier.height(6.dp))
+                            AccountAndShareSection(
+                                userEmail = userEmail,
+                                userDisplayName = userDisplayName,
+                                onOpenShareSheet = onOpenShareSheet,
+                                onSignOut = onSignOut,
+                                onNavigateToAdminPanel = onNavigateToAdminPanel
+                            )
+                        }
+
+                        // Official DASMO Branding & Ecosystem Products
+                        item {
+                            DasmoBrandingAndProductsSection()
+                        }
+                    }
                 }
             }
+        } else {
+            // FOCUSED CATEGORY DETAIL PAGE
+            Scaffold(
+                contentWindowInsets = WindowInsets(0, 0, 0, 0),
+                containerColor = MaterialTheme.colorScheme.background,
+                topBar = {
+                    Column {
+                        TopAppBar(
+                            colors = TopAppBarDefaults.topAppBarColors(
+                                containerColor = MaterialTheme.colorScheme.background
+                            ),
+                            navigationIcon = {
+                                IconButton(
+                                    onClick = { selectedCategory = null },
+                                    modifier = Modifier.testTag("settings_detail_back_btn")
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.AutoMirrored.Filled.ArrowBack,
+                                        contentDescription = "Back to Settings"
+                                    )
+                                }
+                            },
+                            title = {
+                                Column {
+                                    Text(
+                                        text = activeCat.title,
+                                        style = MaterialTheme.typography.titleMedium,
+                                        fontWeight = FontWeight.ExtraBold,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                    Text(
+                                        text = activeCat.subtitle,
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                            }
+                        )
+                        HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.25f))
+                    }
+                }
+            ) { innerPadding ->
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .padding(innerPadding)
+                        .background(MaterialTheme.colorScheme.background),
+                    contentAlignment = Alignment.TopCenter
+                ) {
+                    LazyColumn(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .widthIn(max = 640.dp),
+                        contentPadding = PaddingValues(16.dp),
+                        verticalArrangement = Arrangement.spacedBy(14.dp)
+                    ) {
+                        item {
+                            when (activeCat) {
+                                SettingsCategory.SHOP -> {
+                                    MerchantSettingsSection(
+                                        shopNameText = shopNameText,
+                                        onShopNameChange = { shopNameText = it },
+                                        shopUpiText = shopUpiText,
+                                        onShopUpiChange = { shopUpiText = it },
+                                        minAmountText = minAmountText,
+                                        onMinAmountChange = { minAmountText = it },
+                                        onSave = {
+                                            val cleanShop = shopNameText.trim().ifBlank { "My Shop" }
+                                            val cleanUpi = shopUpiText.trim()
+                                            val amt = minAmountText.toDoubleOrNull() ?: 0.0
+                                            shopNameText = cleanShop
+                                            shopUpiText = cleanUpi
+                                            lastSyncedShopName = cleanShop
+                                            lastSyncedShopUpi = cleanUpi
+                                            lastSyncedMinAmount = amt
+                                            viewModel.updateShopDetails(cleanUpi, cleanShop)
+                                            viewModel.updateMinAmountThreshold(amt)
+                                            Toast.makeText(context, "Merchant profile saved", Toast.LENGTH_SHORT).show()
+                                        }
+                                    )
+                                }
 
-            item {
-                AccountAndShareSection(
-                    userEmail = userEmail,
-                    userDisplayName = userDisplayName,
-                    onOpenShareSheet = onOpenShareSheet,
-                    onSignOut = onSignOut,
-                    onNavigateToAdminPanel = onNavigateToAdminPanel
-                )
-            }
+                                SettingsCategory.VOICE -> {
+                                    VoiceStudioSection(
+                                        context = context,
+                                        settings = settings,
+                                        languages = languages,
+                                        availableVoices = availableVoices,
+                                        installedEngines = installedEngines,
+                                        languageVoiceStatus = languageVoiceStatus,
+                                        isPlayingPreview = isPlayingPreview,
+                                        testSampleText = testSampleText,
+                                        onTestSampleTextChange = { testSampleText = it },
+                                        viewModel = viewModel,
+                                        onNavigateToCustomMessage = onNavigateToCustomMessage
+                                    )
+                                }
 
-            item {
-                DasmoBrandingAndProductsSection()
+                                SettingsCategory.DETECTION -> {
+                                    DetectionReliabilitySection(
+                                        context = context,
+                                        settings = settings,
+                                        isServiceRunning = isServiceRunning,
+                                        isIgnoringBattery = isIgnoringBattery,
+                                        onServiceStarted = { isServiceRunning = true },
+                                        viewModel = viewModel
+                                    )
+                                }
+
+                                SettingsCategory.SECURITY -> {
+                                    SecurityPrivacySection(
+                                        settings = settings,
+                                        intruderCount = intruderCount,
+                                        onNavigateToAppLock = onNavigateToAppLock,
+                                        onNavigateToIntruderLogs = onNavigateToIntruderLogs
+                                    )
+                                }
+
+                                SettingsCategory.SYSTEM -> {
+                                    AppearanceAndUpdateSection(
+                                        context = context,
+                                        settings = settings,
+                                        updateState = updateState,
+                                        viewModel = viewModel
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
             }
         }
     }
 }
 
 @Composable
-private fun CategoryFilterPill(
-    label: String,
-    icon: androidx.compose.ui.graphics.vector.ImageVector,
-    selected: Boolean,
-    onClick: () -> Unit,
-    testTag: String
+private fun SettingsHubRow(
+    category: SettingsCategory,
+    accentColor: Color,
+    summary: String,
+    pillText: String,
+    onClick: () -> Unit
 ) {
-    Surface(
+    Row(
         modifier = Modifier
-            .heightIn(min = 48.dp)
-            .clip(RoundedCornerShape(14.dp))
+            .fillMaxWidth()
+            .heightIn(min = 72.dp)
             .clickable { onClick() }
-            .testTag(testTag),
-        shape = RoundedCornerShape(14.dp),
-        color = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceVariant
+            .padding(horizontal = 16.dp, vertical = 14.dp)
+            .testTag("settings_cat_${category.name.lowercase()}"),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(14.dp)
     ) {
-        Row(
-            modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(6.dp)
+        Box(
+            modifier = Modifier
+                .size(40.dp)
+                .clip(RoundedCornerShape(12.dp))
+                .background(accentColor.copy(alpha = 0.12f)),
+            contentAlignment = Alignment.Center
         ) {
             Icon(
-                imageVector = icon,
+                imageVector = category.icon,
                 contentDescription = null,
-                modifier = Modifier.size(16.dp),
-                tint = if (selected) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurfaceVariant
-            )
-            Text(
-                text = label,
-                style = MaterialTheme.typography.labelMedium,
-                fontWeight = FontWeight.Bold,
-                color = if (selected) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurfaceVariant
+                tint = accentColor,
+                modifier = Modifier.size(20.dp)
             )
         }
+
+        Column(
+            modifier = Modifier.weight(1f),
+            verticalArrangement = Arrangement.spacedBy(2.dp)
+        ) {
+            Text(
+                text = category.title,
+                style = MaterialTheme.typography.titleSmall,
+                fontWeight = FontWeight.Bold,
+                color = MaterialTheme.colorScheme.onSurface,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+            Text(
+                text = summary,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
+
+        StatusPillBadge(
+            text = pillText,
+            color = accentColor,
+            containerColor = accentColor.copy(alpha = 0.10f)
+        )
+
+        Icon(
+            imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
+            contentDescription = "Open ${category.title}",
+            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.size(20.dp)
+        )
     }
 }

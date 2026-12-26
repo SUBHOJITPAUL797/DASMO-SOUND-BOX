@@ -320,6 +320,77 @@ class PaymentNotificationListener : NotificationListenerService() {
             else -> null
         }
 
+        // Dedicated path for Bank Email Alerts (Credit AND Debit)
+        if (KnownPaymentApps.isEmailApp(packageName)) {
+            if (!settings.emailAlertsEnabled) {
+                return NotificationEvaluationResult.IgnoredDisabled
+            }
+            val emailCandidates = buildList {
+                // Check individual stacked email lines first (newest first, e.g. Gmail InboxStyle)
+                for (line in rawLines.asReversed()) {
+                    add(line)
+                }
+                val body = listOf(title, bigTitle, text, bigText, subText, summaryText, tickerText)
+                    .filter { it.isNotBlank() }
+                    .distinct()
+                    .joinToString(" ")
+                    .trim()
+                if (body.isNotBlank()) add(body)
+            }
+
+            var matchedEmail: Pair<PaymentParser.EmailParseResult, String>? = null
+            for (candidate in emailCandidates) {
+                val parsedEmail = PaymentParser.parseBankEmail(candidate, fallbackTitle)
+                if (parsedEmail != null) {
+                    if (parsedEmail.isDebit && !settings.debitEmailAlertsEnabled) continue
+                    // Deduplicate stacked InboxStyle lines cleanly
+                    if (rawLines.contains(candidate)) {
+                        val lineKey = "${packageName}_${sbn.id}_${sbn.tag}_${candidate}"
+                        if (!isUnseenInboxLineAndRecord(lineKey, nowMs)) continue
+                    }
+                    matchedEmail = parsedEmail to candidate
+                    break
+                }
+            }
+
+            if (matchedEmail == null) {
+                return if (isGroupSummary) NotificationEvaluationResult.IgnoredFlags else NotificationEvaluationResult.IgnoredNotCreditPayment
+            }
+
+            val (emailResult, emailRawText) = matchedEmail
+            val eventWhen = notification.`when`.takeIf { it > 0L } ?: sbn.postTime
+            val typeTag = if (emailResult.isDebit) "DR" else "CR"
+            val notifSignature = "${packageName}_${typeTag}_${sbn.id}_${sbn.tag}_${eventWhen}_${emailResult.amount}_${emailResult.merchantOrPayer ?: ""}_${emailResult.refId ?: ""}"
+            if (checkAndRecordL1Signature(notifSignature, nowMs)) {
+                return NotificationEvaluationResult.SkippedL1Duplicate
+            }
+
+            val groupEchoKey = "${packageName}_${typeTag}_${emailResult.amount}_${emailResult.merchantOrPayer ?: ""}_${emailResult.refId ?: ""}"
+            if (checkGroupSummaryEcho(groupEchoKey, isGroupSummary, nowMs)) {
+                return NotificationEvaluationResult.SkippedL1Duplicate
+            }
+
+            val mailAppName = KnownPaymentApps.packageNames[packageName] ?: "Email"
+            val sourceLabel = if (!emailResult.bankName.isNullOrBlank()) {
+                "${emailResult.bankName} ($mailAppName)"
+            } else {
+                mailAppName
+            }
+
+            return NotificationEvaluationResult.Accepted(
+                PaymentEvent(
+                    amount = emailResult.amount,
+                    sourceType = SourceType.NOTIFICATION,
+                    sourceApp = packageName,
+                    sourceAppName = sourceLabel,
+                    payerName = emailResult.merchantOrPayer,
+                    refId = emailResult.refId,
+                    rawText = emailRawText,
+                    isDebit = emailResult.isDebit
+                )
+            )
+        }
+
         val messagesRaw = extras.get("android.messages")
         val messageBundles = mutableListOf<Bundle>()
         if (messagesRaw is Array<*>) {

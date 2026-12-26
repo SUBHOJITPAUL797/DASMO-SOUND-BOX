@@ -58,6 +58,7 @@ class SoundBoxForegroundService : LifecycleService() {
         const val EXTRA_REF_ID = "extra_ref_id"
         const val EXTRA_RAW_TEXT = "extra_raw_text"
         const val EXTRA_SOURCE_TYPE = "extra_source_type"
+        const val EXTRA_IS_DEBIT = "extra_is_debit"
 
         private val paymentProcessingMutex = Mutex()
 
@@ -85,6 +86,7 @@ class SoundBoxForegroundService : LifecycleService() {
                         putExtra(EXTRA_REF_ID, initialEvent.refId)
                         putExtra(EXTRA_RAW_TEXT, initialEvent.rawText)
                         putExtra(EXTRA_SOURCE_TYPE, initialEvent.sourceType.name)
+                        putExtra(EXTRA_IS_DEBIT, initialEvent.isDebit)
                     }
                 }
                 ContextCompat.startForegroundService(context, intent)
@@ -130,8 +132,8 @@ class SoundBoxForegroundService : LifecycleService() {
                     val ttsEngine = AppModule.ttsEngine ?: return@withLock PaymentPipelineOutcome.MissingDependencies
                     val saveTransaction = AppModule.saveTransactionUseCase ?: return@withLock PaymentPipelineOutcome.MissingDependencies
 
-                    val dedupKey = dedupEngine.generateKey(event.amount, event.payerName, event.refId)
-                    val isDuplicate = dedupEngine.isDuplicate(event.amount, event.payerName, event.refId)
+                    val dedupKey = dedupEngine.generateKey(event.amount, event.payerName, event.refId, event.isDebit)
+                    val isDuplicate = dedupEngine.isDuplicate(event.amount, event.payerName, event.refId, event.isDebit)
 
                     val enrichedEvent = event.copy(dedupKey = dedupKey)
 
@@ -140,40 +142,47 @@ class SoundBoxForegroundService : LifecycleService() {
                         return@withLock PaymentPipelineOutcome.DuplicateSkipped
                     }
 
-                    if (settings.minAmountThreshold > 0 && event.amount < settings.minAmountThreshold) {
+                    if (!event.isDebit && settings.minAmountThreshold > 0 && event.amount < settings.minAmountThreshold) {
                         Log.d(TAG, "Skipping payment below threshold: ${event.amount} < ${settings.minAmountThreshold}")
                         saveTransaction(enrichedEvent, AnnouncementStatus.BELOW_THRESHOLD, "Below threshold ₹${settings.minAmountThreshold}")
                         return@withLock PaymentPipelineOutcome.BelowThreshold
                     }
 
-                    val announcementText = ttsEngine.buildAnnouncementText(
-                        amount = event.amount,
-                        prefixEnabled = settings.customPrefixEnabled,
-                        prefix = settings.customPrefix,
-                        suffixEnabled = settings.customSuffixEnabled,
-                        suffix = settings.customSuffix,
-                        language = settings.language,
-                        payerName = if (settings.announcePayerName) event.payerName else null,
-                        bilingualEnabled = settings.bilingualEnabled
-                    )
+                    val announcementText = if (event.isDebit) {
+                        ttsEngine.buildDebitAnnouncementText(
+                            amount = event.amount,
+                            merchantOrBank = event.payerName,
+                            language = settings.language,
+                            bilingualEnabled = settings.bilingualEnabled
+                        )
+                    } else {
+                        ttsEngine.buildAnnouncementText(
+                            amount = event.amount,
+                            prefixEnabled = settings.customPrefixEnabled,
+                            prefix = settings.customPrefix,
+                            suffixEnabled = settings.customSuffixEnabled,
+                            suffix = settings.customSuffix,
+                            language = settings.language,
+                            payerName = if (settings.announcePayerName) event.payerName else null,
+                            bilingualEnabled = settings.bilingualEnabled
+                        )
+                    }
 
                     if (settings.flashAlertEnabled) {
-                        FlashAlertManager.triggerFlash(appCtx, 2)
+                        FlashAlertManager.triggerFlash(appCtx, if (event.isDebit) 1 else 2)
                     }
 
                     // Coordinate AudioFocus and stream volume BEFORE chime playback
                     val sessionToken = ttsEngine.acquireSessionToken(settings.announcementVolume)
                     try {
                         var playedChime = false
+                        var overlapMs = 0L
                         if (settings.chimeEnabled) {
                             playedChime = ChimePlayer.play(appCtx, settings.chimeSound, settings.announcementVolume)
-                            val waitMs = ChimePlayer.getChimeDurationMs(settings.chimeSound)
-                            if (playedChime && waitMs > 0L) {
-                                delay(waitMs)
-                            }
+                            overlapMs = if (playedChime) ChimePlayer.getChimeOverlapMs(settings.chimeSound) else 0L
                         }
 
-                        // Suspend until TTS announcement finishes completely (NO overlap, NO skipped payments)
+                        // Instant SoundBox speech: prep voice in parallel with the chime tail (zero dead air)
                         ttsEngine.announceSuspend(
                             text = announcementText,
                             volume = settings.announcementVolume,
@@ -184,13 +193,16 @@ class SoundBoxForegroundService : LifecycleService() {
                             language = settings.language,
                             voiceEffectMode = settings.voiceEffectMode,
                             ttsEnginePackage = settings.ttsEnginePackage,
-                            afterChime = playedChime
+                            afterChime = playedChime,
+                            preDelayMs = overlapMs,
+                            preferInstantSpeech = true
                         )
                     } finally {
                         ttsEngine.releaseSessionToken(sessionToken)
                     }
 
-                    saveTransaction(enrichedEvent, AnnouncementStatus.ANNOUNCED, announcementText)
+                    val status = if (event.isDebit) AnnouncementStatus.DEBIT_ALERT else AnnouncementStatus.ANNOUNCED
+                    saveTransaction(enrichedEvent, status, announcementText)
                     PaymentPipelineOutcome.Announced(announcementText)
                 } finally {
                     try {
@@ -288,7 +300,8 @@ class SoundBoxForegroundService : LifecycleService() {
                     sourceAppName = intent.getStringExtra(EXTRA_SOURCE_APP_NAME) ?: "",
                     payerName = intent.getStringExtra(EXTRA_PAYER_NAME),
                     refId = intent.getStringExtra(EXTRA_REF_ID),
-                    rawText = intent.getStringExtra(EXTRA_RAW_TEXT) ?: ""
+                    rawText = intent.getStringExtra(EXTRA_RAW_TEXT) ?: "",
+                    isDebit = intent.getBooleanExtra(EXTRA_IS_DEBIT, false)
                 )
                 // Consume extra so if the same Intent is re-delivered, it does not re-process
                 intent.removeExtra(EXTRA_AMOUNT)

@@ -39,5 +39,7 @@ data class AppSettings(
     val intruderSelfieEnabled: Boolean = true,
     val hasSeenKioskBatteryNotice: Boolean = false,
     val voiceEffectMode: String = "WARM_HUMAN",
-    val ttsEnginePackage: String = ""
+    val ttsEnginePackage: String = "",
+    val emailAlertsEnabled: Boolean = true,
+    val debitEmailAlertsEnabled: Boolean = true
 )

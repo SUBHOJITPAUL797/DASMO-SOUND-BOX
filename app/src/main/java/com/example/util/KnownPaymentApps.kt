@@ -72,6 +72,33 @@ object KnownPaymentApps {
         "com.miui.mms"
     )
 
+    /**
+     * Email apps that receive official bank credit & debit transaction alerts.
+     * Processed strictly through [com.example.domain.parser.PaymentParser.parseBankEmail]
+     * to reject OTPs, newsletters, promos, loan offers, and non-bank emails.
+     */
+    val EMAIL_APP_PACKAGES = setOf(
+        "com.google.android.gm",
+        "com.microsoft.office.outlook",
+        "com.yahoo.mobile.client.android.mail",
+        "com.samsung.android.email.provider",
+        "com.fsck.k9",
+        "net.thunderbird.android",
+        "ch.protonmail.android",
+        "com.zoho.mail",
+        "com.readdle.spark",
+        "com.my.mail",
+        "me.bluemail.mail",
+        "com.blueemail.mail",
+        "eu.faircode.email",
+        "com.aol.mobile.aolapp",
+        "com.google.android.gm.lite"
+    )
+
+    fun isEmailApp(packageName: String): Boolean {
+        return EMAIL_APP_PACKAGES.contains(packageName)
+    }
+
     val packageNames = mapOf(
         // Major UPI Apps & Wallets
         "com.phonepe.app" to "PhonePe",
@@ -191,7 +218,24 @@ object KnownPaymentApps {
         "com.airteldigital.wallet" to "Airtel Payments Bank",
         "com.ippb.mobilebanking" to "IPPB Mobile",
         "com.jio.myjio" to "MyJio / Jio Pay",
-        "com.nsdl.pb" to "NSDL Jiffy"
+        "com.nsdl.pb" to "NSDL Jiffy",
+
+        // Email Clients (Bank Credit & Debit Alerts)
+        "com.google.android.gm" to "Gmail",
+        "com.google.android.gm.lite" to "Gmail Go",
+        "com.microsoft.office.outlook" to "Outlook",
+        "com.yahoo.mobile.client.android.mail" to "Yahoo Mail",
+        "com.samsung.android.email.provider" to "Samsung Email",
+        "com.fsck.k9" to "K-9 Mail",
+        "net.thunderbird.android" to "Thunderbird",
+        "ch.protonmail.android" to "Proton Mail",
+        "com.zoho.mail" to "Zoho Mail",
+        "com.readdle.spark" to "Spark Mail",
+        "com.my.mail" to "myMail",
+        "me.bluemail.mail" to "BlueMail",
+        "com.blueemail.mail" to "BlueMail",
+        "eu.faircode.email" to "FairEmail",
+        "com.aol.mobile.aolapp" to "AOL Mail"
     )
 
     private val BANK_PACKAGE_KEYWORDS = listOf(
