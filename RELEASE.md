@@ -32,11 +32,11 @@
 > The In-App Updater parses the `versionCode`, tag, and changelog headers automatically.
 
 ```markdown
-# 🔊 DASMO Sound Box v1.0.13 — Automated Verified Release
+# 🔊 DASMO Sound Box v1.0.14 — Automated Verified Release
 
 ### 🏷️ Metadata
-- **Version:** `v1.0.13`
-- **versionCode:** `14`
+- **Version:** `v1.0.14`
+- **versionCode:** `15`
 - **Package:** `com.aistudio.soundbox.dsmo`
 - **Channel:** Production (Stable)
 - **Minimum OS:** Android 7.0 (API Level 24)
@@ -47,7 +47,8 @@
 
 ### 🚀 Changes in This Release
 
-- fix(payment): enhance debit parsing accuracy and clean up permissions (`282b030`)
+- fix(auth): resolve string resources dynamically to prevent crashes (`4676906`)
+- feat(settings): add voice effect modes and TTS settings (`22def62`)
 
 ---
 
@@ -61,7 +62,7 @@
 
 | File | Type | Target Architecture | Size | Checksum (SHA-256) |
 | :--- | :--- | :--- | :--- | :--- |
-| [`dasmo-soundbox-v1.0.13.apk`](https://github.com/SUBHOJITPAUL797/DASMO-SOUND-BOX/releases/download/v1.0.13/dasmo-soundbox-v1.0.13.apk) | Production APK | Universal (arm64-v8a, armeabi-v7a, x86_64) | 18.27 MB (19,160,642 bytes) | `6420e296f8b1bae0799bf6a15b3723ad32fd75b236c3a74b7954050546ddf5fa` |
+| [`dasmo-soundbox-v1.0.14.apk`](https://github.com/SUBHOJITPAUL797/DASMO-SOUND-BOX/releases/download/v1.0.14/dasmo-soundbox-v1.0.14.apk) | Production APK | Universal (arm64-v8a, armeabi-v7a, x86_64) | 23.55 MB (24,692,021 bytes) | `590a4547e8acf4448ed295249d9956a7800bac035ad1a4ca819e12d08225640d` |
 ```
 
 ### 🛠️ Detailed Changelog
@@ -84,12 +85,12 @@
 
 ---
 
-## 🚀 Current Production Release: v1.0.13
+## 🚀 Current Production Release: v1.0.14
 
 ### Version Summary
-- **Tag:** `v1.0.13`
-- **Version Code:** `14`
-- **Version Name:** `1.0.13`
+- **Tag:** `v1.0.14`
+- **Version Code:** `15`
+- **Version Name:** `1.0.14`
 - **Status:** General Availability (GA)
 - **Repository:** `SUBHOJITPAUL797/DASMO-SOUND-BOX`
 
